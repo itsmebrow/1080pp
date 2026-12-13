@@ -3600,6 +3600,32 @@ function selectServerFromGear(serverId) {
     if (menu) menu.classList.remove('open');
 }
 
+const PICTURE_ENHANCE_MODES = [
+    { id: 'off', label: 'Off', filter: 'none' },
+    { id: 'hd', label: 'HD Boost', filter: 'contrast(1.06) saturate(1.08) brightness(1.02)' },
+    { id: 'crisp', label: 'Cinema Crisp', filter: 'url(#mvSharpenFilter) contrast(1.08) saturate(1.10) brightness(1.02)' },
+];
+
+function applyPictureEnhance(modeId) {
+    const saved = modeId || localStorage.getItem('mv_picture_enhance') || 'off';
+    const mode = PICTURE_ENHANCE_MODES.find(m => m.id === saved) || PICTURE_ENHANCE_MODES[0];
+    const video = getCinemaVideoElement();
+    if (video) {
+        video.style.filter = mode.filter;
+    }
+    safeText('settingsValEnhance', mode.label);
+    return mode;
+}
+
+function cyclePictureEnhance() {
+    const cur = localStorage.getItem('mv_picture_enhance') || 'off';
+    const idx = PICTURE_ENHANCE_MODES.findIndex(m => m.id === cur);
+    const next = PICTURE_ENHANCE_MODES[(idx + 1) % PICTURE_ENHANCE_MODES.length];
+    try { localStorage.setItem('mv_picture_enhance', next.id); } catch { }
+    applyPictureEnhance(next.id);
+    showToast(`✨ Picture Enhance: ${next.label}`, 'info');
+}
+
 function renderSettingsQualityList(streams, activeStream) {
     const wrap = document.getElementById('settingsQualityOptions');
     if (!wrap) return;
@@ -4490,6 +4516,7 @@ function playInCinemaModal(encodedStream, seekToTime = 0, fallbackServer = null)
 
     const modal = document.getElementById('playerModal');
     const video = getCinemaVideoElement();
+    applyPictureEnhance();
     const iframe = document.getElementById('cinemaIframe');
     const plyrEl = document.querySelector('#videoStage .plyr');
 

@@ -310,7 +310,8 @@
             <div id="inFeedAdBanner" class="in-feed-ad-banner">
                 <div class="ad-pill-badge">Sponsored</div>
                 <div id="inFeedAdContainer" class="in-feed-ad-content"
-                    style="display:flex;flex-wrap:wrap;justify-content:center;align-items:center;gap:14px;min-height:58px;"></div>
+                    style="display:flex;flex-wrap:wrap;justify-content:center;align-items:center;gap:14px;min-height:58px;">
+                </div>
             </div>
 
             <!-- Shelf 3: Top Rated Cinema & Masterpieces -->
@@ -793,15 +794,23 @@
                 </div>
 
                 <!-- PAUSE SMARTLINK OVERLAY -->
-                <div id="pauseSmartlinkOverlay" style="display:none;position:absolute;inset:0;z-index:24;background:rgba(6,8,13,0.78);backdrop-filter:blur(6px);align-items:center;justify-content:center;padding:20px;">
-                    <div style="background:#111827;border:1px solid rgba(255,255,255,0.14);border-radius:16px;padding:18px 22px;max-width:420px;width:100%;text-align:center;box-shadow:0 20px 50px rgba(0,0,0,0.6);">
-                        <div style="font-size:11px;font-weight:800;letter-spacing:1px;color:#fbbf24;text-transform:uppercase;margin-bottom:6px;">Paused · Sponsored Partner</div>
-                        <div id="pauseAdSlot" style="display:flex;justify-content:center;align-items:center;min-height:54px;margin:8px 0 12px;"></div>
+                <div id="pauseSmartlinkOverlay"
+                    style="display:none;position:absolute;inset:0;z-index:24;background:rgba(6,8,13,0.78);backdrop-filter:blur(6px);align-items:center;justify-content:center;padding:20px;">
+                    <div
+                        style="background:#111827;border:1px solid rgba(255,255,255,0.14);border-radius:16px;padding:18px 22px;max-width:420px;width:100%;text-align:center;box-shadow:0 20px 50px rgba(0,0,0,0.6);">
+                        <div
+                            style="font-size:11px;font-weight:800;letter-spacing:1px;color:#fbbf24;text-transform:uppercase;margin-bottom:6px;">
+                            Paused · Sponsored Partner</div>
+                        <div id="pauseAdSlot"
+                            style="display:flex;justify-content:center;align-items:center;min-height:54px;margin:8px 0 12px;">
+                        </div>
                         <div style="display:flex;gap:10px;justify-content:center;flex-wrap:wrap;">
-                            <a href="https://uplcm.com/4/12213398" target="_blank" rel="noopener" class="preroll-ad-cta" style="text-decoration:none;">
+                            <a href="https://uplcm.com/4/12213398" target="_blank" rel="noopener" class="preroll-ad-cta"
+                                style="text-decoration:none;">
                                 Visit Sponsor ↗
                             </a>
-                            <button onclick="resumeFromPauseAd()" style="background:#ffffff;color:#0a0c14;border:0;border-radius:10px;padding:9px 18px;font-weight:800;cursor:pointer;">
+                            <button onclick="resumeFromPauseAd()"
+                                style="background:#ffffff;color:#0a0c14;border:0;border-radius:10px;padding:9px 18px;font-weight:800;cursor:pointer;">
                                 ▶ Resume
                             </button>
                         </div>
@@ -1083,7 +1092,20 @@
                                             <span class="menu-value" id="settingsValSpeed">1.0x</span>
                                             <span class="menu-arrow">›</span>
                                         </div>
+                                        <div class="settings-menu-item" onclick="cyclePictureEnhance()">
+                                            <span class="menu-icon">✨</span>
+                                            <span class="menu-label">Picture Enhance</span>
+                                            <span class="menu-value" id="settingsValEnhance">Off</span>
+                                            <span class="menu-arrow">›</span>
+                                        </div>
                                     </div>
+                                    <svg width="0" height="0" style="position:absolute;pointer-events:none;" aria-hidden="true">
+                                        <defs>
+                                            <filter id="mvSharpenFilter">
+                                                <feConvolveMatrix order="3" kernelMatrix="0 -0.25 0 -0.25 2.0 -0.25 0 -0.25 0" preserveAlpha="true" />
+                                            </filter>
+                                        </defs>
+                                    </svg>
 
                                     <!-- Subpage: Server -->
                                     <div class="settings-menu-page" id="settingsPageServer">

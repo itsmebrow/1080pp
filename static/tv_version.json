@@ -1,8 +1,8 @@
 {
-  "version": "1.3.12",
-  "version_code": 16,
+  "version": "1.3.13",
+  "version_code": 17,
   "download_url": "https://movieverse.click/download/tv",
   "fallback_url": "https://github.com/nibbleplus1-a11y/MovieBox/releases/download/tv-latest/MovieVerse-TV.apk",
-  "changelog": "✨ MovieVerse TV v1.3.12: Smooth hold-to-fast-forward on 10s forward/rewind buttons with live seek preview, plus Continue Watching & D-Pad fixes.",
+  "changelog": "✨ MovieVerse TV v1.3.13: Added TV hardware upscaling & seamless frame-rate matching in ExoPlayer.",
   "force_update": false
 }

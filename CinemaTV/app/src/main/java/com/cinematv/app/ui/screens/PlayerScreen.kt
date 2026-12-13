@@ -245,6 +245,8 @@ fun PlayerScreen(
         ExoPlayer.Builder(context)
             .setAudioAttributes(audioAttrs, true)
             .setMediaSourceFactory(DefaultMediaSourceFactory(dataSourceFactory))
+            .setVideoScalingMode(C.VIDEO_SCALING_MODE_SCALE_TO_FIT)
+            .setVideoChangeFrameRateStrategy(C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_ONLY_IF_SEAMLESS)
             .build()
             .apply {
                 volume = 1f
@@ -413,10 +415,19 @@ fun PlayerScreen(
     }
 
     var resizeMode by remember { mutableIntStateOf(AspectRatioFrameLayout.RESIZE_MODE_FIT) }
+    var tvUpscaleEnhanced by remember { mutableStateOf(true) }
     val scaleLabel = when (resizeMode) {
         AspectRatioFrameLayout.RESIZE_MODE_ZOOM -> "Zoom"
         AspectRatioFrameLayout.RESIZE_MODE_FILL -> "Fill"
         else -> "Fit"
+    }
+
+    LaunchedEffect(tvUpscaleEnhanced, resizeMode) {
+        exoPlayer.videoScalingMode = if (tvUpscaleEnhanced || resizeMode == AspectRatioFrameLayout.RESIZE_MODE_ZOOM) {
+            C.VIDEO_SCALING_MODE_SCALE_TO_FIT_WITH_CROPPING
+        } else {
+            C.VIDEO_SCALING_MODE_SCALE_TO_FIT
+        }
     }
 
     LaunchedEffect(showControls, showPreroll, state.loading, showQualityMenu, showSubtitleMenu, showSubStyleMenu, showPauseAd) {
@@ -835,6 +846,19 @@ fun PlayerScreen(
                             Icon(Icons.Rounded.ClosedCaption, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(activeSub?.language ?: "CC Off")
+                        }
+
+                        Button(
+                            onClick = { tvUpscaleEnhanced = !tvUpscaleEnhanced },
+                            colors = ButtonDefaults.colors(
+                                containerColor = if (tvUpscaleEnhanced) CinemaColors.PrimeBlue else CinemaColors.GlassSurface,
+                                contentColor = Color.White,
+                                focusedContainerColor = CinemaColors.ElectricCyan,
+                                focusedContentColor = CinemaColors.ObsidianBg,
+                            ),
+                            shape = ButtonDefaults.shape(RoundedCornerShape(8.dp)),
+                        ) {
+                            Text(if (tvUpscaleEnhanced) "TV Upscale: On" else "TV Upscale: Off")
                         }
 
                         Button(
