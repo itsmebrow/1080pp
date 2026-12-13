@@ -1373,7 +1373,10 @@ class MovieBoxEngine:
                 print(f"[search_h5] {endpoint} error: {e}", flush=True)
         return []
 
-    def api_request(self, method: str, path_or_url: str, body_dict: Optional[Dict[str, Any]] = None, use_token: bool = True, retry_auth: bool = True, client_ip: Optional[str] = None, timeout_s: int = 15, use_alt_key: bool = False) -> Dict[str, Any]:
+    def api_request(self, method: str, path_or_url: str, body_dict: Optional[Dict[str, Any]] = None, use_token: bool = True, retry_auth: bool = True, client_ip: Optional[str] = None, timeout_s: int = 5, use_alt_key: bool = False, _deadline: Optional[float] = None) -> Dict[str, Any]:
+        if _deadline is None:
+            _deadline = time.monotonic() + max(float(timeout_s) * 2.0, 8.0)
+
         if path_or_url.startswith("http://") or path_or_url.startswith("https://"):
             hosts_to_try = [""]
         else:
@@ -1385,6 +1388,10 @@ class MovieBoxEngine:
         last_resp = None
         last_app_code = None
         for host in hosts_to_try:
+            remaining = _deadline - time.monotonic()
+            if remaining <= 0.5:
+                break
+            req_timeout = min(float(timeout_s), remaining)
             full_url = f"{host}{path_or_url}" if host else path_or_url
             body_str = json.dumps(body_dict, separators=(",", ":")) if body_dict is not None else None
             headers = build_auth_headers(
@@ -1399,9 +1406,9 @@ class MovieBoxEngine:
             data_bytes = body_str.encode("utf-8") if body_str is not None else None
             try:
                 if method.upper() == "POST":
-                    resp = self.session.post(full_url, headers=headers, data=data_bytes, timeout=timeout_s)
+                    resp = self.session.post(full_url, headers=headers, data=data_bytes, timeout=req_timeout)
                 else:
-                    resp = self.session.get(full_url, headers=headers, timeout=timeout_s)
+                    resp = self.session.get(full_url, headers=headers, timeout=req_timeout)
                 last_resp = resp
                 if resp.status_code == 200:
                     payload = resp.json()
@@ -1419,13 +1426,13 @@ class MovieBoxEngine:
                 print(f"[api_request] {full_url} exception: {e}", flush=True)
                 continue
 
-        if not use_alt_key and ((last_resp is not None and last_resp.status_code in (401, 403, 406)) or last_app_code in (401, 403, 406)):
-            return self.api_request(method, path_or_url, body_dict, use_token, retry_auth=retry_auth, client_ip=client_ip, timeout_s=timeout_s, use_alt_key=True)
+        if (_deadline - time.monotonic()) > 1.0 and not use_alt_key and ((last_resp is not None and last_resp.status_code in (401, 403, 406)) or last_app_code in (401, 403, 406)):
+            return self.api_request(method, path_or_url, body_dict, use_token, retry_auth=retry_auth, client_ip=client_ip, timeout_s=timeout_s, use_alt_key=True, _deadline=_deadline)
 
-        if last_resp is not None and last_resp.status_code in (400, 401, 403, 441) and retry_auth:
+        if (_deadline - time.monotonic()) > 1.0 and last_resp is not None and last_resp.status_code in (400, 401, 403, 441) and retry_auth:
             print(f"[api_request] status {last_resp.status_code} - re-bootstrapping token and retrying", flush=True)
             self.bootstrap_token(force=True)
-            return self.api_request(method, path_or_url, body_dict, use_token, retry_auth=False, client_ip=None, timeout_s=timeout_s, use_alt_key=use_alt_key)
+            return self.api_request(method, path_or_url, body_dict, use_token, retry_auth=False, client_ip=None, timeout_s=timeout_s, use_alt_key=use_alt_key, _deadline=_deadline)
 
         if (last_resp is not None and last_resp.status_code in (403, 406)) or last_app_code in (401, 403, 406):
             return {"code": last_app_code or last_resp.status_code, "data": {}}
@@ -2195,7 +2202,7 @@ class MovieBoxEngine:
         def _fetch_native():
             try:
                 native_url = f"/wefeed-mobile-bff/subject-api/play-info?subjectId={subject_id}&se={season}&ep={episode}"
-                return self.api_request("GET", native_url).get("data", {})
+                return self.api_request("GET", native_url, timeout_s=4).get("data", {})
             except Exception:
                 return {}
 
@@ -2232,7 +2239,7 @@ class MovieBoxEngine:
                     }
                     try:
                         # Attempt 1: Without token (bypasses IP-bound token 406 rejections)
-                        r = self.session.get(play_url, headers=headers, timeout=4.0)
+                        r = self.session.get(play_url, headers=headers, timeout=3.0)
                         if r.status_code == 200:
                             data = r.json().get("data", {})
                             if (data.get("streams") or data.get("dash")):
@@ -2242,12 +2249,12 @@ class MovieBoxEngine:
                         if cur_tok:
                             headers_auth = dict(headers)
                             headers_auth["Authorization"] = f"Bearer {cur_tok}"
-                            r2 = self.session.get(play_url, headers=headers_auth, timeout=4.0)
+                            r2 = self.session.get(play_url, headers=headers_auth, timeout=3.0)
                             if r2.status_code in (401, 403, 406):
                                 refreshed = self.bootstrap_web_token(force=True)
                                 if refreshed and refreshed != cur_tok:
                                     headers_auth["Authorization"] = f"Bearer {refreshed}"
-                                    r2 = self.session.get(play_url, headers=headers_auth, timeout=4.0)
+                                    r2 = self.session.get(play_url, headers=headers_auth, timeout=3.0)
                             if r2.status_code == 200:
                                 j2 = r2.json()
                                 data2 = j2.get("data", {})
@@ -2260,7 +2267,7 @@ class MovieBoxEngine:
                 pool = ThreadPoolExecutor(max_workers=len(WEB_DOMAINS))
                 try:
                     futures = [pool.submit(_fetch_domain, d) for d in WEB_DOMAINS]
-                    for f in as_completed(futures, timeout=9.0):
+                    for f in as_completed(futures, timeout=6.5):
                         try:
                             domain, data = f.result()
                             if data:
