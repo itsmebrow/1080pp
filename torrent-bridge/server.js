@@ -732,7 +732,12 @@ app.get('/hls/:infoHash/:fileIndex/:audioIndex/index.m3u8', async (req, res) => 
     }
     const file = rec.engine.files[fileIndex];
     if (!file) return res.status(404).send('File not found');
-    const inspection = await inspectMedia(file, 8000);
+    rec.inspections = rec.inspections || new Map();
+    let inspection = rec.inspections.get(fileIndex);
+    if (!inspection) {
+      inspection = await inspectMedia(file, 15000);
+      if (inspection?.verified) rec.inspections.set(fileIndex, inspection);
+    }
     const check = validateAndClassify(inspection, { requireAudio: true });
     if (!check.valid) return res.status(422).send(check.reason);
 
@@ -747,6 +752,8 @@ app.get('/hls/:infoHash/:fileIndex/:audioIndex/index.m3u8', async (req, res) => 
       videoCodec: inspection.video.codec_name,
       audioStreamIndex: chosenIdx,
     });
+    // Pre-render segment 0 immediately so it's ready as soon as the player parses index.m3u8
+    hlsManager.getSegmentBuffer(session, 0).catch(() => {});
     res.setHeader('Content-Type', 'application/vnd.apple.mpegurl');
     res.setHeader('Cache-Control', 'no-cache');
     res.send(hlsManager.buildVodPlaylist(session));

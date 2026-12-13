@@ -1731,7 +1731,11 @@ function setCinemaVideoSource(src, stream, titleText) {
                 maxBufferHole: 0.5,
                 highBufferWatchdogPeriod: 2,
                 nudgeOffset: 0.2,
-                nudgeMaxRetry: 5
+                nudgeMaxRetry: 5,
+                manifestLoadingTimeOut: 30000,
+                levelLoadingTimeOut: 30000,
+                fragLoadingTimeOut: 45000,
+                fragLoadingMaxRetry: 4,
             });
             hlsInstance.loadSource(src);
             hlsInstance.attachMedia(video);

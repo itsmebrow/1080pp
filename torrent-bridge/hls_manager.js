@@ -3,7 +3,7 @@ const path = require('path');
 const { spawn } = require('child_process');
 const { withRangeUrl } = require('./media_inspector');
 
-const SEGMENT_SECONDS = 4;
+const SEGMENT_SECONDS = 8;
 const MAX_CONCURRENT_FFMPEG = 2;
 const SESSION_IDLE_MS = 3 * 60 * 1000;
 
@@ -61,11 +61,12 @@ class HlsManager {
     return lines.join('\n') + '\n';
   }
 
-  async getSegmentBuffer(session, segIndex) {
+  async getSegmentBuffer(session, segIndex, prefetchNext = true) {
     session.lastAccess = Date.now();
     const segName = `seg_${String(segIndex).padStart(5, '0')}.ts`;
     const segPath = path.join(session.dir, segName);
     if (fs.existsSync(segPath)) {
+      if (prefetchNext) this._prefetchNextSegment(session, segIndex);
       return fs.promises.readFile(segPath);
     }
     if (session.inFlightSegments.has(segIndex)) {
@@ -76,11 +77,24 @@ class HlsManager {
     const segDur = Math.min(SEGMENT_SECONDS, Math.max(0.25, session.duration - startSec));
 
     const job = this._renderSegment(session, startSec, segDur, segPath)
+      .then((buf) => {
+        if (prefetchNext) this._prefetchNextSegment(session, segIndex);
+        return buf;
+      })
       .finally(() => {
         session.inFlightSegments.delete(segIndex);
       });
     session.inFlightSegments.set(segIndex, job);
     return job;
+  }
+
+  _prefetchNextSegment(session, segIndex) {
+    const nextIdx = segIndex + 1;
+    if (nextIdx * SEGMENT_SECONDS >= session.duration) return;
+    const nextPath = path.join(session.dir, `seg_${String(nextIdx).padStart(5, '0')}.ts`);
+    if (fs.existsSync(nextPath) || session.inFlightSegments.has(nextIdx)) return;
+    if (this.activeProcs.size >= MAX_CONCURRENT_FFMPEG) return;
+    this.getSegmentBuffer(session, nextIdx, false).catch(() => {});
   }
 
   async _waitForSlot() {
@@ -100,6 +114,8 @@ class HlsManager {
       const args = [
         '-hide_banner',
         '-loglevel', 'error',
+        '-analyzeduration', '200000',
+        '-probesize', '65536',
         '-ss', String(startSec.toFixed(3)),
         '-t', String(segDur.toFixed(3)),
         '-i', inputTarget,
@@ -122,7 +138,7 @@ class HlsManager {
       let errText = '';
       const timer = setTimeout(() => {
         try { ff.kill('SIGKILL'); } catch {}
-      }, 25000);
+      }, 35000);
 
       ff.stdout.on('data', (d) => chunks.push(d));
       ff.stderr.on('data', (d) => { errText += d.toString(); });
