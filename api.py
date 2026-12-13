@@ -4555,7 +4555,7 @@ async def get_streams(request: Request, subject_id: str, response: Response, se:
 
         # If current subject (tt* OR a broken/empty MovieBox entry like a misspelled duplicate) has 0 direct streams,
         # auto-switch to a working sibling MovieBox subject with matching/fuzzy title before falling back to Tier-2.
-        if len(streams) == 0 and title and not is_coming_soon and not strict_mode:
+        if len(streams) == 0 and title and (not is_coming_soon or subject_id.startswith("tt")) and not strict_mode:
             try:
                 import difflib as _dl
                 clean_q_title = _normalize_search_text(title)
@@ -4563,6 +4563,9 @@ async def get_streams(request: Request, subject_id: str, response: Response, se:
                 pre_sid = details.get("matched_subject_id") if details else None
                 pre_dpath = details.get("detail_path") if details else None
                 if pre_sid and str(pre_sid) != str(subject_id) and not str(pre_sid).startswith("tt"):
+                    resolved_subject_id = str(pre_sid)
+                    if pre_dpath and not detail_path:
+                        detail_path = pre_dpath
                     h_streams = await asyncio.wait_for(
                         loop.run_in_executor(
                             _bg_executor,
@@ -4583,7 +4586,6 @@ async def get_streams(request: Request, subject_id: str, response: Response, se:
                         ),
                         timeout=8.0,
                     )
-                    # Also try Cinemeta spelling rescue if MovieBox search found nothing with streams
                     for h in (mb_hits or [])[:5]:
                         h_sid = str(h.get("subject_id") or "")
                         h_title = h.get("title") or ""
@@ -4597,6 +4599,10 @@ async def get_streams(request: Request, subject_id: str, response: Response, se:
                         )
                         if not is_match:
                             continue
+                        if not resolved_subject_id or str(resolved_subject_id).startswith("tt"):
+                            resolved_subject_id = h_sid
+                            if h.get("detail_path") and not detail_path:
+                                detail_path = h.get("detail_path")
                         h_streams = await asyncio.wait_for(
                             loop.run_in_executor(
                                 _bg_executor,
@@ -4609,6 +4615,8 @@ async def get_streams(request: Request, subject_id: str, response: Response, se:
                         if h_streams:
                             streams = h_streams
                             resolved_subject_id = h_sid
+                            if h.get("detail_path"):
+                                detail_path = h.get("detail_path")
                             break
             except Exception:
                 pass
