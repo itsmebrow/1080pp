@@ -2116,14 +2116,21 @@ function initPlyr() {
 
     window._clearStreamWatchdog = () => clearStreamWatchdog();
     window._startStreamWatchdog = (ms) => startStreamWatchdog(ms || 30000);
-    window._resetFallbackFlag = () => { };
+    window._failedStreamUrls = new Set();
+    window._resetFallbackFlag = () => { window._failedStreamUrls = new Set(); };
 
     window.triggerAutoStreamFallback = async function (reason = 'error') {
         const modal = document.getElementById('playerModal');
         if (!modal || !modal.classList.contains('active')) return;
+        if (!window._failedStreamUrls) window._failedStreamUrls = new Set();
+        if (currentPlayingStream && currentPlayingStream.url) {
+            window._failedStreamUrls.add(currentPlayingStream.url);
+        }
 
-        // S1 Direct fallback: try alternative MP4 resolution
-        const playableStreams = (activeStreamList || []).filter(s => s && s.format !== 'DASH' && !s.url.includes('.mpd') && s.url !== currentPlayingStream?.url);
+        // S1 Direct fallback: try next untried MP4 resolution (never loop back to failed URLs)
+        const playableStreams = (activeStreamList || []).filter(
+            s => s && s.format !== 'DASH' && !s.url.includes('.mpd') && !window._failedStreamUrls.has(s.url)
+        );
         if (playableStreams.length > 0) {
             const altStream = playableStreams[0];
             showToast(`S1 Direct: Switching to ${altStream.quality || 'Alt'} quality…`, 'info');
@@ -2131,18 +2138,20 @@ function initPlyr() {
             return;
         }
 
-        // Re-fetch fresh streams for S1 Direct with cache-bust
-        try {
-            const freshData = await fetch(`/api/stream/${currentPlayingSubjectId}?se=${currentSeason}&ep=${currentEpisode}&_bust=${Date.now()}`).then(r => r.json());
-            const freshStreams = (freshData.streams || []).filter(s => s && s.format !== 'DASH' && !s.url.includes('.mpd'));
-            if (freshStreams.length > 0) {
-                activeStreamList = freshData.streams;
-                window._resetFallbackFlag();
-                playInCinemaModal(encodeURIComponent(JSON.stringify(freshStreams[0])));
-                showToast('Fresh stream URLs loaded.', 'success');
-                return;
-            }
-        } catch { }
+        // All Tier-1 URLs failed — try Tier-2 Cloud P2P fallback before giving up
+        if (!window._triedTier2Fallback) {
+            window._triedTier2Fallback = true;
+            try {
+                const t2Data = await fetch(`/api/stream/${currentPlayingSubjectId}?se=${currentSeason}&ep=${currentEpisode}&prefer_tier2=1&_bust=${Date.now()}`).then(r => r.json());
+                const t2Streams = (t2Data.streams || []).filter(s => s && s.format !== 'DASH' && !s.url.includes('.mpd') && !window._failedStreamUrls.has(s.url));
+                if (t2Streams.length > 0) {
+                    activeStreamList = t2Data.streams;
+                    playInCinemaModal(encodeURIComponent(JSON.stringify(t2Streams[0])));
+                    showToast('Switched to Cloud P2P HD backup.', 'success');
+                    return;
+                }
+            } catch { }
+        }
         showToast('Stream buffer interrupted. Reload to continue.', 'warning');
     };
 
@@ -3191,6 +3200,8 @@ async function quickPlay(subjectId, title, startTime = 0) {
     currentPlayingStream = null;
 
     // Reset previous playback & server state
+    window._failedStreamUrls = new Set();
+    window._triedTier2Fallback = false;
     activeFallbackServers = [];
     _testedServersList = [];
     activeStreamList = [];
@@ -3445,6 +3456,22 @@ async function quickPlay(subjectId, title, startTime = 0) {
 
             // Preload fallback servers immediately — non-blocking
             _loadFallbackServersInBackground(subjectId, title, year, isFinalSeries, targetSe, targetEp);
+
+            // Poll background-verified Tier-2 dubs if playing a Cloud P2P stream with <= 1 dub
+            if (bestStream && String(bestStream.source || '').includes('Cloud P2P') && (activeDubsList || []).length <= 1) {
+                setTimeout(async () => {
+                    try {
+                        const dRes = await fetch(
+                            `/api/dubs/${encodeURIComponent(subjectId)}?title=${encodeURIComponent((activeMediaMeta && activeMediaMeta.title) || title || '')}&year=${encodeURIComponent(year || '')}&se=${targetSe}&ep=${targetEp}&type=${isFinalSeries ? 'series' : 'movie'}`
+                        ).then(r => r.json());
+                        if (dRes && Array.isArray(dRes.dubs) && dRes.dubs.length > (activeDubsList || []).length) {
+                            activeDubsList = dRes.dubs;
+                            currentTitleDubs = dRes.dubs;
+                            try { renderSettingsAudioList(activeDubsList); renderInPlayerAudioPopover(); } catch { }
+                        }
+                    } catch { }
+                }, 4000);
+            }
 
             // When ad finishes or is dismissed, ensure playback is rolling and hide loading
             adDonePromise.then(() => {

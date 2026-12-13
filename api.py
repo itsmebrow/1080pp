@@ -4193,8 +4193,82 @@ async def proxy_torrent_stream(request: Request, info_hash: str, file_index: int
     )
 
 
+@app.get("/api/dubs/{subject_id}")
+async def get_background_dubs(
+    subject_id: str,
+    title: str = "",
+    year: str = "",
+    se: int = 0,
+    ep: int = 0,
+    type: str = "movie",
+):
+    is_ser = (type.lower() in ("series", "tv series")) or se > 0 or ep > 0
+    s_num = se or (1 if is_ser else 0)
+    e_num = ep or (1 if is_ser else 0)
+    existing = list(app_cache.get(f"t2dubs_v3:{subject_id}:{s_num}:{e_num}") or [])
+    if len(existing) > 1:
+        return {"subject_id": subject_id, "dubs": existing}
+    if not title:
+        meta = app_cache.get(f"details:{subject_id}") or app_cache.get(f"card:{subject_id}") or {}
+        title = meta.get("title") or ""
+        year = year or str(meta.get("release_date") or "")[:4]
+    if not title:
+        return {"subject_id": subject_id, "dubs": existing}
+    try:
+        async with httpx.AsyncClient(timeout=18.0) as client:
+            r = await client.get(f"{TORRENT_BRIDGE_URL}/dubs", params={
+                "title": title,
+                "year": year,
+                "type": "series" if is_ser else "movie",
+                "season": s_num if is_ser else 0,
+                "episode": e_num if is_ser else 0,
+            })
+            raw_dubs = r.json().get("dubs", []) if r.status_code == 200 else []
+    except Exception:
+        raw_dubs = []
+
+    seen_sids = {str(d.get("subject_id")) for d in existing if d.get("subject_id")}
+    seen_langs = {str(d.get("language", "")).lower() for d in existing if d.get("language")}
+    for d in raw_dubs:
+        if d.get("verification_status") != "verified":
+            continue
+        d_hash = str(d.get("infoHash") or "").lower()
+        d_lang = str(d.get("language") or "").strip()
+        if not d_hash or not d_lang or d_lang.lower() in seen_langs:
+            continue
+        dub_sid = f"t2m:{subject_id}:{d_hash}:{s_num if is_ser else 0}:{e_num if is_ser else 0}"
+        if dub_sid in seen_sids:
+            continue
+        app_cache.set(f"t2magnet:{d_hash}", {
+            "magnet": d.get("magnet"),
+            "quality": d.get("quality") or "720p",
+            "language": d_lang,
+            "title": title,
+            "year": year,
+            "is_series": is_ser,
+            "season": s_num if is_ser else 0,
+            "episode": e_num if is_ser else 0,
+            "parent_subject_id": subject_id,
+            "is_original": False,
+        }, ttl=21600)
+        existing.append({
+            "subject_id": dub_sid,
+            "language": d_lang,
+            "lang_name": _dub_display_label(d_lang) or f"{d_lang} Dub",
+            "original": False,
+            "source_kind": "t2m_torrent",
+            "verification_status": "verified",
+            "detail_path": "",
+        })
+        seen_sids.add(dub_sid)
+        seen_langs.add(d_lang.lower())
+    if existing:
+        app_cache.set(f"t2dubs_v3:{subject_id}:{s_num}:{e_num}", existing, ttl=21600)
+    return {"subject_id": subject_id, "dubs": existing}
+
+
 @app.get("/api/stream/{subject_id}")
-async def get_streams(request: Request, subject_id: str, response: Response, se: int = 0, ep: int = 0, detail_path: Optional[str] = None, _bust: Optional[str] = None, strict: int = 0):
+async def get_streams(request: Request, subject_id: str, response: Response, se: int = 0, ep: int = 0, detail_path: Optional[str] = None, _bust: Optional[str] = None, strict: int = 0, prefer_tier2: int = 0):
     if not subject_id or subject_id == "None":
         raise HTTPException(status_code=400, detail="Invalid subject ID")
 
@@ -4630,8 +4704,10 @@ async def get_streams(request: Request, subject_id: str, response: Response, se:
             except Exception:
                 pass
 
-        # Tier-2 Unified Fallback: if MovieBox returned 0 streams, try local torrent-bridge (YTS / 1337x -> HTTP MP4 + Dubs)
-        if len(streams) == 0 and title and not is_coming_soon and not strict_mode:
+        # Tier-2 Unified Fallback: if MovieBox returned 0 streams (or prefer_tier2=1), try local torrent-bridge
+        if (len(streams) == 0 or prefer_tier2) and title and not is_coming_soon and not strict_mode:
+            if prefer_tier2:
+                streams = []
             proto = request.headers.get("x-forwarded-proto") or request.url.scheme or "https"
             host = request.headers.get("host") or "movieverse.click"
             req_base_url = f"{proto}://{host}"
