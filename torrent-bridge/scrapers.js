@@ -109,7 +109,7 @@ function isTorrentTitleMatch(torrentName, targetTitle, year) {
 function scoreTorrentName(name, seeds, preferMp4 = true) {
   const n = String(name || '');
   if (BAD_RELEASE_RE.test(n)) return -10000;
-  let score = Math.min(Number(seeds) || 0, 500);
+  let score = Math.min(Number(seeds) || 0, 500) * 3;
   if (/720p/i.test(n)) score += 140;
   else if (/1080p/i.test(n)) score += 90;
   else if (/480p/i.test(n)) score += 40;

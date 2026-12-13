@@ -3,7 +3,7 @@ const path = require('path');
 const { spawn } = require('child_process');
 const { withRangeUrl } = require('./media_inspector');
 
-const SEGMENT_SECONDS = 8;
+const SEGMENT_SECONDS = 12;
 const MAX_CONCURRENT_FFMPEG = 2;
 const SESSION_IDLE_MS = 3 * 60 * 1000;
 
@@ -114,6 +114,7 @@ class HlsManager {
       const args = [
         '-hide_banner',
         '-loglevel', 'error',
+        '-fflags', '+genpts',
         '-analyzeduration', '200000',
         '-probesize', '65536',
         '-ss', String(startSec.toFixed(3)),
@@ -123,9 +124,10 @@ class HlsManager {
         '-map', `0:${session.audioStreamIndex}`,
         ...vArgs,
         '-c:a', 'aac',
+        '-ar', '48000',
         '-ac', '2',
         '-b:a', '128k',
-        '-avoid_negative_ts', 'make_zero',
+        '-af', 'aresample=async=1',
         '-output_ts_offset', String(startSec.toFixed(3)),
         '-muxdelay', '0',
         '-f', 'mpegts',
