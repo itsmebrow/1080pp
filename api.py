@@ -3457,31 +3457,16 @@ def _unified_search_service(q: str, page: int = 1, limit: int = 20, force_refres
             except Exception:
                 pass
 
-    # Merge playable MovieBox results first; deduplicate near-identical Cinemeta tt* items onto them
-    # (inheriting Cinemeta's poster/imdb_id if MovieBox item lacks a cover) so users don't see 2 versions.
-    seen_entries: List[Dict[str, Any]] = []
+    seen_titles = set()
     merged: List[Dict[str, Any]] = []
     for item in (results + cm_results):
         if _is_music_junk(item) or is_adult_content(item):
             continue
         bn = _base_norm(item.get("title"))
-        is_tt = str(item.get("subject_id", "")).startswith("tt")
-        dup = None
-        for existing in seen_entries:
-            ex_bn = _base_norm(existing.get("title"))
-            if bn == ex_bn and (item.get("type") or "") == (existing.get("type") or ""):
-                dup = existing
-                break
-            if is_tt and bn and ex_bn and difflib.SequenceMatcher(None, bn, ex_bn).ratio() >= 0.88:
-                dup = existing
-                break
-        if dup is not None:
-            if not dup.get("cover") and item.get("cover"):
-                dup["cover"] = item["cover"]
-            if not dup.get("imdb_id") and item.get("imdb_id"):
-                dup["imdb_id"] = item["imdb_id"]
+        key = (bn, item.get("type") or "", str(item.get("subject_id") or ""))
+        if key in seen_titles:
             continue
-        seen_entries.append(item)
+        seen_titles.add(key)
         merged.append(item)
 
     alpha_words = [w for w in re.sub(r'[^a-z ]', ' ', q_clean).split() if len(w) >= 2]
@@ -4568,12 +4553,16 @@ async def get_streams(request: Request, subject_id: str, response: Response, se:
                         app_cache.set(f"resolved_dub:{subject_id}", resolved_subject_id, ttl=3600)
                         break
 
-        # If subject_id is a Cinemeta IMDb ID (tt...) and has 0 direct streams, try matching a real MovieBox subject by title first
-        if len(streams) == 0 and subject_id.startswith("tt") and title and not is_coming_soon and not strict_mode:
+        # If current subject (tt* OR a broken/empty MovieBox entry like a misspelled duplicate) has 0 direct streams,
+        # auto-switch to a working sibling MovieBox subject with matching/fuzzy title before falling back to Tier-2.
+        if len(streams) == 0 and title and not is_coming_soon and not strict_mode:
             try:
+                import difflib as _dl
+                clean_q_title = _normalize_search_text(title)
+                q_seq_tok = _extract_sequel_token(clean_q_title)
                 pre_sid = details.get("matched_subject_id") if details else None
                 pre_dpath = details.get("detail_path") if details else None
-                if pre_sid and not str(pre_sid).startswith("tt"):
+                if pre_sid and str(pre_sid) != str(subject_id) and not str(pre_sid).startswith("tt"):
                     h_streams = await asyncio.wait_for(
                         loop.run_in_executor(
                             _bg_executor,
@@ -4590,15 +4579,23 @@ async def get_streams(request: Request, subject_id: str, response: Response, se:
                     mb_hits = await asyncio.wait_for(
                         loop.run_in_executor(
                             _bg_executor,
-                            lambda: engine.search(title, page=1, per_page=10, client_ip=client_ip)
+                            lambda: engine.search(clean_q_title or title, page=1, per_page=12, client_ip=client_ip)
                         ),
                         timeout=8.0,
                     )
-                    for h in (mb_hits or [])[:3]:
+                    # Also try Cinemeta spelling rescue if MovieBox search found nothing with streams
+                    for h in (mb_hits or [])[:5]:
                         h_sid = str(h.get("subject_id") or "")
-                        if not h_sid or h_sid.startswith("tt"):
+                        h_title = h.get("title") or ""
+                        if not h_sid or h_sid.startswith("tt") or h_sid == str(subject_id):
                             continue
-                        if not _is_sibling_title_match(title, h.get("title") or ""):
+                        h_norm = _normalize_search_text(h_title)
+                        if q_seq_tok and _extract_sequel_token(h_norm) != q_seq_tok:
+                            continue
+                        is_match = _is_sibling_title_match(title, h_title) or (
+                            bool(clean_q_title) and bool(h_norm) and _dl.SequenceMatcher(None, clean_q_title, h_norm).ratio() >= 0.80
+                        )
+                        if not is_match:
                             continue
                         h_streams = await asyncio.wait_for(
                             loop.run_in_executor(
