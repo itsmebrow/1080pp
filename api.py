@@ -1362,7 +1362,7 @@ class MovieBoxEngine:
             "https://moviebox01.com/wefeed-h5api-bff/subject/search",
         ]:
             try:
-                r = self.session.post(endpoint, headers=headers, json=body, timeout=12)
+                r = self.session.post(endpoint, headers=headers, json=body, timeout=4.5)
                 print(f"[search_h5] {endpoint} status: {r.status_code}", flush=True)
                 if r.status_code == 200:
                     data = r.json().get("data", {})
@@ -1426,7 +1426,7 @@ class MovieBoxEngine:
                 print(f"[api_request] {full_url} exception: {e}", flush=True)
                 continue
 
-        if (_deadline - time.monotonic()) > 1.0 and not use_alt_key and ((last_resp is not None and last_resp.status_code in (401, 403, 406)) or last_app_code in (401, 403, 406)):
+        if (_deadline - time.monotonic()) > 1.0 and not use_alt_key and ((last_resp is not None and last_resp.status_code in (401, 407)) or last_app_code in (401, 407)):
             return self.api_request(method, path_or_url, body_dict, use_token, retry_auth=retry_auth, client_ip=client_ip, timeout_s=timeout_s, use_alt_key=True, _deadline=_deadline)
 
         if (_deadline - time.monotonic()) > 1.0 and last_resp is not None and last_resp.status_code in (400, 401, 403, 441) and retry_auth:
@@ -3232,40 +3232,50 @@ def _search_cinemeta_fallback(query: str, limit: int = 20) -> List[Dict[str, Any
     results = []
     seen_ids = set()
     encoded = urllib.parse.quote(clean_q)
-    for cat in ("movie", "series"):
+
+    def _fetch_cat(cat: str):
         try:
             url = f"https://v3-cinemeta.strem.io/catalog/{cat}/top/search={encoded}.json"
-            r = httpx.get(url, headers={"User-Agent": "Mozilla/5.0"}, timeout=5)
+            r = httpx.get(url, headers={"User-Agent": "Mozilla/5.0"}, timeout=3.5)
             if r.status_code == 200:
-                metas = r.json().get("metas", []) or []
-                for m in metas[:limit]:
-                    mid = m.get("id") or m.get("imdb_id")
-                    if not mid or mid in seen_ids:
-                        continue
-                    raw_poster = m.get("poster")
-                    if not raw_poster:
-                        continue
-                    seen_ids.add(mid)
-                    m_type = "TV Series" if (cat == "series" or m.get("type") == "series") else "Movie"
-                    m_subj_type = 2 if m_type == "TV Series" else 1
-                    y = str(m.get("year") or m.get("releaseInfo") or "")[:4]
-                    rating_str = str(m.get("imdbRating") or "").strip()
-                    g = m.get("genres", [])
-                    g_str = ", ".join(g) if isinstance(g, list) else str(m.get("genre", "") or "")
-                    results.append({
-                        "subject_id": str(mid),
-                        "title": m.get("name") or clean_q,
-                        "type": m_type,
-                        "subject_type": m_subj_type,
-                        "release_date": y,
-                        "coming_soon": False,
-                        "imdb_rating": rating_str,
-                        "genre": g_str,
-                        "cover": normalize_cover(raw_poster),
-                        "detail_path": None,
-                        "language": None,
-                        "imdb_id": str(mid)
-                    })
+                return cat, (r.json().get("metas", []) or [])
+        except Exception:
+            pass
+        return cat, []
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        cat_batches = list(pool.map(_fetch_cat, ("movie", "series")))
+
+    for cat, metas in cat_batches:
+        try:
+            for m in metas[:limit]:
+                mid = m.get("id") or m.get("imdb_id")
+                if not mid or mid in seen_ids:
+                    continue
+                raw_poster = m.get("poster")
+                if not raw_poster:
+                    continue
+                seen_ids.add(mid)
+                m_type = "TV Series" if (cat == "series" or m.get("type") == "series") else "Movie"
+                m_subj_type = 2 if m_type == "TV Series" else 1
+                y = str(m.get("year") or m.get("releaseInfo") or "")[:4]
+                rating_str = str(m.get("imdbRating") or "").strip()
+                g = m.get("genres", [])
+                g_str = ", ".join(g) if isinstance(g, list) else str(m.get("genre", "") or "")
+                results.append({
+                    "subject_id": str(mid),
+                    "title": m.get("name") or clean_q,
+                    "type": m_type,
+                    "subject_type": m_subj_type,
+                    "release_date": y,
+                    "coming_soon": False,
+                    "imdb_rating": rating_str,
+                    "genre": g_str,
+                    "cover": normalize_cover(raw_poster),
+                    "detail_path": None,
+                    "language": None,
+                    "imdb_id": str(mid)
+                })
         except Exception:
             pass
     q_low = clean_q.lower()
@@ -3299,7 +3309,7 @@ def _unified_search_service(q: str, page: int = 1, limit: int = 20, force_refres
     if not q_clean:
         return []
     safe_limit = min(max(1, int(limit or 20)), 20)
-    cache_key = f"search_v3:{q_clean}:{page}"
+    cache_key = f"search_v4:{q_clean}:{page}"
     if not force_refresh:
         cached = app_cache.get(cache_key)
         if isinstance(cached, list) and cached:
@@ -3319,10 +3329,12 @@ def _unified_search_service(q: str, page: int = 1, limit: int = 20, force_refres
     def _base_norm(t: Optional[str]) -> str:
         return _normalize_search_text(t or "")
 
+    # Strip (YYYY) / [...] from upstream query when present (e.g. "the exorcist (1973)" -> "the exorcist")
+    mb_query = q_clean if ("(" in q or "[" in q) else q.strip()
     try:
-        results = engine.search(q, page=page, per_page=20, force_refresh=force_refresh, client_ip=client_ip)
+        results = engine.search(mb_query, page=page, per_page=20, force_refresh=force_refresh, client_ip=client_ip)
     except Exception as e:
-        print(f"[search] engine.search error for '{q}': {e}", flush=True)
+        print(f"[search] engine.search error for '{mb_query}': {e}", flush=True)
         results = []
 
     results = [r for r in results if not _is_music_junk(r) and not is_adult_content(r)]
@@ -3343,10 +3355,37 @@ def _unified_search_service(q: str, page: int = 1, limit: int = 20, force_refres
         bn = _base_norm(t)
         return bn == q_clean or _sim(t) >= 0.85
 
+    # Edition/extra-word trimming (e.g. "avengers endgame encore" -> "avengers endgame")
+    has_strong_hit = any(_is_strong_hit(r) for r in results)
+    if not has_strong_hit:
+        _noise_words = {"encore", "extended", "unrated", "remastered", "uncut", "special", "edition", "cut", "hd", "4k", "full", "movie", "film", "official", "rerelease", "re-release"}
+        q_words = q_clean.split()
+        trimmed_words = [w for w in q_words if w not in _noise_words]
+        cand_queries = []
+        if trimmed_words and " ".join(trimmed_words) != q_clean:
+            cand_queries.append(" ".join(trimmed_words))
+        if len(q_words) >= 3:
+            drop_last = " ".join(q_words[:-1])
+            if drop_last not in cand_queries and drop_last != q_clean:
+                cand_queries.append(drop_last)
+        for cq in cand_queries[:2]:
+            try:
+                extra = engine.search(cq, page=1, per_page=20, client_ip=client_ip)
+                extra = [r for r in extra if not _is_music_junk(r) and not is_adult_content(r)]
+                for r in extra:
+                    if r.get("cover"):
+                        r["cover"] = normalize_cover(r["cover"])
+                if extra:
+                    results = extra + results
+                    if any(_base_norm(r.get("title")) == cq or _sim(r.get("title")) >= 0.72 for r in extra):
+                        break
+            except Exception:
+                pass
+
     # Typo recovery & missing sequel recovery when no strong sequel-matched hit exists
     has_strong_hit = any(_is_strong_hit(r) for r in results)
     if not has_strong_hit:
-        # Try page 2 or explicit Hindi-tagged search if sequel query didn't surface on page 1
+        # Try explicit Hindi-tagged search if sequel query didn't surface on page 1
         if q_seq and "hindi" not in q_clean:
             try:
                 extra_hits = engine.search(f"{q_clean} hindi", page=1, per_page=20, client_ip=client_ip)
@@ -3372,7 +3411,6 @@ def _unified_search_service(q: str, page: int = 1, limit: int = 20, force_refres
                 bn_ct = _base_norm(ct)
                 if not bn_ct:
                     continue
-                # Match either full title (when sequel matches) or base title (and re-attach q_seq, e.g. driysham 2 -> drishyam 2)
                 if q_seq and _extract_sequel_token(ct) == q_seq:
                     sc = _sim(ct)
                     cand_q = bn_ct
@@ -3401,18 +3439,49 @@ def _unified_search_service(q: str, page: int = 1, limit: int = 20, force_refres
                 pass
 
     has_strong_hit = any(_is_strong_hit(r) for r in results)
-    cm_results = _search_cinemeta_fallback(q, 20) if (not results or not has_strong_hit) else []
+    cm_results = _search_cinemeta_fallback(mb_query, 20) if (not results or not has_strong_hit) else []
 
-    seen_titles = set()
-    merged = []
+    # If Cinemeta found a clean spelling (e.g. "Mitti De Bawe" for misspelled "mitti de baway"),
+    # query MovieBox with that clean title so we return the playable MovieBox subject instead of a broken tt* card.
+    if cm_results and not has_strong_hit:
+        cm_top = _base_norm(cm_results[0].get("title"))
+        if cm_top and cm_top != q_clean:
+            try:
+                rescued_mb = engine.search(cm_top, page=1, per_page=15, client_ip=client_ip)
+                rescued_mb = [r for r in rescued_mb if not _is_music_junk(r) and not is_adult_content(r)]
+                for r in rescued_mb:
+                    if r.get("cover"):
+                        r["cover"] = normalize_cover(r["cover"])
+                if rescued_mb:
+                    results = rescued_mb + results
+            except Exception:
+                pass
+
+    # Merge playable MovieBox results first; deduplicate near-identical Cinemeta tt* items onto them
+    # (inheriting Cinemeta's poster/imdb_id if MovieBox item lacks a cover) so users don't see 2 versions.
+    seen_entries: List[Dict[str, Any]] = []
+    merged: List[Dict[str, Any]] = []
     for item in (results + cm_results):
         if _is_music_junk(item) or is_adult_content(item):
             continue
         bn = _base_norm(item.get("title"))
-        key = (bn, item.get("type") or "")
-        if key in seen_titles:
+        is_tt = str(item.get("subject_id", "")).startswith("tt")
+        dup = None
+        for existing in seen_entries:
+            ex_bn = _base_norm(existing.get("title"))
+            if bn == ex_bn and (item.get("type") or "") == (existing.get("type") or ""):
+                dup = existing
+                break
+            if is_tt and bn and ex_bn and difflib.SequenceMatcher(None, bn, ex_bn).ratio() >= 0.88:
+                dup = existing
+                break
+        if dup is not None:
+            if not dup.get("cover") and item.get("cover"):
+                dup["cover"] = item["cover"]
+            if not dup.get("imdb_id") and item.get("imdb_id"):
+                dup["imdb_id"] = item["imdb_id"]
             continue
-        seen_titles.add(key)
+        seen_entries.append(item)
         merged.append(item)
 
     alpha_words = [w for w in re.sub(r'[^a-z ]', ' ', q_clean).split() if len(w) >= 2]
@@ -3460,7 +3529,8 @@ def search(request: Request, response: Response, q: str = Query(..., min_length=
         or (request.client.host if request.client else None)
     ) or _VPS_IP
     if _bust:
-        app_cache.delete(f"search_v2:{_normalize_search_text(q)}:{page}")
+        app_cache.delete(f"search_v4:{_normalize_search_text(q)}:{page}")
+        app_cache.delete(f"search_v3:{_normalize_search_text(q)}:{page}")
         app_cache.delete_prefix(f"search:{q}")
     results = _unified_search_service(q, page=page, limit=safe_per_page, force_refresh=bool(_bust), client_ip=client_ip)
     return {"query": q, "page": page, "results": results}

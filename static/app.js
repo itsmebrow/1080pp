@@ -3368,9 +3368,12 @@ async function quickPlay(subjectId, title, startTime = 0) {
 
         // ─── RESOLVE S1 DIRECT STREAMS CLIENT-SIDE IF VPS RETURNED 0 STREAMS ───
         if (activeStreamList.length === 0) {
+            const clientSid = (streamData.resolved_subject_id && !String(streamData.resolved_subject_id).startsWith('tt'))
+                ? streamData.resolved_subject_id
+                : subjectId;
             const clientDetailPath = streamData.detail_path || detailPath || (detail && detail.detail_path) || '';
             const clientToken = streamData.token || '';
-            const clientStreams = await clientResolveDirectStreams(subjectId, targetSe, targetEp, clientDetailPath, clientToken);
+            const clientStreams = await clientResolveDirectStreams(clientSid, targetSe, targetEp, clientDetailPath, clientToken);
             if (clientStreams && clientStreams.length > 0) {
                 activeStreamList = clientStreams;
             }
