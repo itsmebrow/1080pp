@@ -4594,9 +4594,18 @@ async def get_streams(request: Request, subject_id: str, response: Response, se:
                         h_norm = _normalize_search_text(h_title)
                         if q_seq_tok and _extract_sequel_token(h_norm) != q_seq_tok:
                             continue
-                        is_match = _is_sibling_title_match(title, h_title) or (
-                            bool(clean_q_title) and bool(h_norm) and _dl.SequenceMatcher(None, clean_q_title, h_norm).ratio() >= 0.80
-                        )
+                        # Never cross-match remakes/different-decade movies (e.g. The Exorcist 1973 vs The Exorcists 2023)
+                        h_year = str(h.get("release_date") or "")[:4]
+                        if det_release and det_release.isdigit() and h_year.isdigit():
+                            if abs(int(det_release) - int(h_year)) > 3:
+                                continue
+                        # For tt* IMDb entries, require _is_sibling_title_match (no plural-mismatch like Exorcist -> Exorcists)
+                        if subject_id.startswith("tt"):
+                            is_match = _is_sibling_title_match(title, h_title)
+                        else:
+                            is_match = _is_sibling_title_match(title, h_title) or (
+                                bool(clean_q_title) and bool(h_norm) and _dl.SequenceMatcher(None, clean_q_title, h_norm).ratio() >= 0.82
+                            )
                         if not is_match:
                             continue
                         if not resolved_subject_id or str(resolved_subject_id).startswith("tt"):
