@@ -137,6 +137,7 @@ fun PlayerScreen(
     var isRewindFocused by remember { mutableStateOf(false) }
     var isForwardFocused by remember { mutableStateOf(false) }
     var isPlaying by remember { mutableStateOf(true) }
+    var isBuffering by remember { mutableStateOf(false) }
     var currentPositionMs by remember { mutableLongStateOf(resumePositionMs) }
     var durationMs by remember { mutableLongStateOf(0L) }
     var interactionTick by remember { mutableLongStateOf(0L) }
@@ -292,6 +293,7 @@ fun PlayerScreen(
             }
 
             override fun onPlaybackStateChanged(playbackState: Int) {
+                isBuffering = (playbackState == Player.STATE_BUFFERING)
                 if (playbackState == Player.STATE_READY) {
                     durationMs = exoPlayer.duration.coerceAtLeast(0L)
                     if (pendingRestoreMs > 0L) {
@@ -334,7 +336,7 @@ fun PlayerScreen(
     val activeStream = state.activeStream
     val activeSub = state.activeSubtitle
 
-    LaunchedEffect(activeStream?.url, state.useProxy, activeSub?.url) {
+    LaunchedEffect(activeStream?.url, state.useProxy) {
         if (activeStream == null) return@LaunchedEffect
         val targetUrl = if (state.useProxy) {
             CinemaApiService.buildProxyStreamUrl(activeStream.url)
@@ -344,14 +346,19 @@ fun PlayerScreen(
 
         val restorePos = if (exoPlayer.currentPosition > 1000L) exoPlayer.currentPosition else resumePositionMs
         val mediaBuilder = MediaItem.Builder().setUri(Uri.parse(targetUrl))
-        if (activeSub != null && activeSub.url.isNotBlank()) {
-            val subConfig = MediaItem.SubtitleConfiguration.Builder(Uri.parse(activeSub.url))
-                .setMimeType(MimeTypes.TEXT_VTT)
-                .setLanguage(activeSub.language)
-                .setLabel(activeSub.language)
-                .setSelectionFlags(C.SELECTION_FLAG_DEFAULT)
-                .build()
-            mediaBuilder.setSubtitleConfigurations(listOf(subConfig))
+        val subConfigs = state.subtitles
+            .filter { it.url.isNotBlank() }
+            .map { sub ->
+                MediaItem.SubtitleConfiguration.Builder(Uri.parse(sub.url))
+                    .setId(sub.id)
+                    .setMimeType(MimeTypes.TEXT_VTT)
+                    .setLanguage(sub.language)
+                    .setLabel(sub.language)
+                    .setSelectionFlags(if (sub.url == activeSub?.url) C.SELECTION_FLAG_DEFAULT else 0)
+                    .build()
+            }
+        if (subConfigs.isNotEmpty()) {
+            mediaBuilder.setSubtitleConfigurations(subConfigs)
         }
         if (restorePos > 0L) {
             exoPlayer.setMediaItem(mediaBuilder.build(), restorePos)
@@ -360,6 +367,28 @@ fun PlayerScreen(
         }
         exoPlayer.prepare()
         exoPlayer.playWhenReady = !showPreroll
+    }
+
+    LaunchedEffect(activeSub?.url) {
+        val builder = exoPlayer.trackSelectionParameters.buildUpon()
+        if (activeSub == null) {
+            builder.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+        } else {
+            builder.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+            builder.setPreferredTextLanguage(activeSub.language)
+            builder.clearOverridesOfType(C.TRACK_TYPE_TEXT)
+            val textGroups = exoPlayer.currentTracks.groups.filter { it.type == C.TRACK_TYPE_TEXT }
+            for (group in textGroups) {
+                for (i in 0 until group.length) {
+                    val fmt = group.getTrackFormat(i)
+                    if (fmt.id == activeSub.id || fmt.label.equals(activeSub.language, ignoreCase = true) || fmt.language.equals(activeSub.language, ignoreCase = true)) {
+                        builder.setOverrideForType(androidx.media3.common.TrackSelectionOverride(group.mediaTrackGroup, i))
+                        break
+                    }
+                }
+            }
+        }
+        exoPlayer.trackSelectionParameters = builder.build()
     }
 
     LaunchedEffect(showPreroll) {
@@ -469,6 +498,16 @@ fun PlayerScreen(
             .background(Color.Black)
             .focusable()
             .onPreviewKeyEvent { event ->
+                if (event.type == KeyEventType.KeyUp) {
+                    val kc = event.nativeKeyEvent.keyCode
+                    if ((kc == KeyEvent.KEYCODE_DPAD_CENTER || kc == KeyEvent.KEYCODE_ENTER) &&
+                        showControls && !showQualityMenu && !showSubtitleMenu && !showSubStyleMenu && !showPauseAd &&
+                        (isRewindFocused || isForwardFocused)
+                    ) {
+                        return@onPreviewKeyEvent true
+                    }
+                    return@onPreviewKeyEvent false
+                }
                 if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                 interactionTick++
                 when (event.nativeKeyEvent.keyCode) {
@@ -602,6 +641,23 @@ fun PlayerScreen(
                     viewModel.loadStream(subjectId, title, posterUrl, type, season, episode, detailPath)
                 },
             )
+        } else if (isBuffering) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(Color(0xCC07080B))
+                    .border(1.5.dp, CinemaColors.ElectricCyan.copy(alpha = 0.7f), RoundedCornerShape(14.dp))
+                    .padding(horizontal = 24.dp, vertical = 14.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = "Buffering…",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = CinemaColors.ElectricCyan,
+                    fontWeight = FontWeight.Bold,
+                )
+            }
         }
 
         if (showPreroll) {
