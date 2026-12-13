@@ -403,8 +403,8 @@ async function resolveCandidateList(candidates, opts = {}) {
           requireAudio: true,
           verifyDecode,
           preferredLang,
-          probeTimeoutMs: 22000,
-          decodeTimeoutMs: 10000,
+          probeTimeoutMs: 18000,
+          decodeTimeoutMs: 8000,
         });
         inspection = fullRes.inspection;
         check = { valid: fullRes.ok, reason: fullRes.reason, playbackMode: fullRes.playbackMode };

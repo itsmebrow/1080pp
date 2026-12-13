@@ -3991,10 +3991,10 @@ async def _resolve_torrent_streams(
         "episode": episode if is_series else 0,
         "imdbId": imdb_id,
         "preferredLang": preferred_lang,
-        "timeoutMs": 40000,
+        "timeoutMs": 48000,
     }
     try:
-        async with httpx.AsyncClient(timeout=43.0) as client:
+        async with httpx.AsyncClient(timeout=50.0) as client:
             resp = await client.post(f"{TORRENT_BRIDGE_URL}/resolve", json=payload)
             if resp.status_code != 200:
                 return [], []
