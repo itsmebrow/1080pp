@@ -4125,11 +4125,18 @@ async def get_live_sports_channels(response: Response):
         group = str(ch.get("group") or ch.get("category") or ch.get("genre") or "Sports").strip()
         if group not in categories_set:
             categories_set.append(group)
+        raw_logo = ch.get("logo") or ch.get("poster") or ""
+        if raw_logo and raw_logo.startswith("/"):
+            raw_logo = f"/api/sports{raw_logo}" if raw_logo.startswith("/poster/") else ""
+        poster_url = raw_logo or f"/api/sports/poster/{urllib.parse.quote(name, safe='')}.svg"
+        match_info = str(ch.get("event") or ch.get("match") or ch.get("program") or ch.get("now_playing") or ch.get("description") or "").strip()
         channels.append({
             "id": cid,
             "name": name,
             "group": group,
-            "logo": ch.get("logo") or ch.get("poster") or "",
+            "match": match_info,
+            "logo": raw_logo,
+            "poster": poster_url,
             "is_live_event": group.lower().startswith("live:"),
             "stream_url": f"/api/sports/stream/{urllib.parse.quote(cid, safe='')}",
         })
@@ -4154,6 +4161,24 @@ async def proxy_live_sports_asset(request: Request, subpath: str):
     qs = f"?{request.url.query}" if request.url.query else ""
     target = f"{LIVE_SPORTS_URL}/proxy/{subpath}{qs}"
     return await _proxy_sports_upstream(request, target)
+
+
+@app.get("/api/sports/poster/{poster_name}")
+async def proxy_live_sports_poster(poster_name: str):
+    target = f"{LIVE_SPORTS_URL}/poster/{urllib.parse.quote(poster_name, safe='')}"
+    try:
+        async with httpx.AsyncClient(timeout=6.0) as client:
+            r = await client.get(target)
+            if r.status_code == 200:
+                return Response(
+                    content=r.content,
+                    status_code=200,
+                    media_type=r.headers.get("content-type") or "image/svg+xml",
+                    headers={"Cache-Control": "public, max-age=3600"},
+                )
+    except Exception:
+        pass
+    raise HTTPException(status_code=404, detail="Poster not found")
 
 
 async def _resolve_torrent_streams(

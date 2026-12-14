@@ -5760,19 +5760,20 @@ function renderLiveSportsGrid() {
     }
     grid.innerHTML = list.map(ch => {
         const vis = _sportVisualMeta(ch.name, ch.group);
+        const imgSrc = ch.logo || ch.poster || '';
+        const subText = ch.match || ch.group;
         return `
-        <div class="sport-card" onclick="playLiveSportChannel('${escapeHtml(ch.id)}', '${escapeHtml(ch.name.replace(/'/g, "\\'"))}', '${escapeHtml(ch.stream_url)}')">
-            <div class="sport-card-banner" style="background:${vis.bg};">
-                <span class="sport-live-pill">● LIVE</span>
-                <span class="sport-group-pill">${escapeHtml(ch.group)}</span>
-                ${ch.logo
-                    ? `<img src="${escapeHtml(ch.logo)}" alt="${escapeHtml(ch.name)}" loading="lazy" style="max-height:62%;max-width:75%;object-fit:contain;" onerror="this.outerHTML='<span style=&quot;font-size:38px;&quot;>${vis.icon}</span>'">`
+        <div class="sport-card" style="cursor:pointer;" onclick="playLiveSportChannel('${escapeHtml(ch.id)}', '${escapeHtml(ch.name.replace(/'/g, "\\'"))}', '${escapeHtml(ch.stream_url)}')">
+            <div class="sport-card-banner" style="background:${vis.bg};padding:0;">
+                ${imgSrc
+                    ? `<img src="${escapeHtml(imgSrc)}" alt="${escapeHtml(ch.name)}" loading="lazy" style="width:100%;height:100%;object-fit:cover;" onerror="this.outerHTML='<span style=&quot;font-size:38px;&quot;>${vis.icon}</span>'">`
                     : `<span style="font-size:38px;">${vis.icon}</span>`}
+                <span class="sport-group-pill">${escapeHtml(ch.group)}</span>
                 <div class="sport-play-btn">▶</div>
             </div>
             <div class="sport-card-body">
                 <div class="sport-card-title">${escapeHtml(ch.name)}</div>
-                <div class="sport-card-sub">${escapeHtml(ch.group)}</div>
+                <div class="sport-card-sub">${escapeHtml(subText)}</div>
             </div>
         </div>
         `;
