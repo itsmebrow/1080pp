@@ -1722,8 +1722,23 @@ function setCinemaVideoSource(src, stream, titleText) {
     const isHls = Boolean((src && (src.includes('.m3u8') || src.includes('hls'))) || (stream && stream.format === 'HLS'));
 
     if (isHls && typeof Hls !== 'undefined' && Hls.isSupported()) {
+        const isLiveStream = Boolean((stream && stream.isLive) || (currentPlayingSubjectId && String(currentPlayingSubjectId).startsWith('sport_')));
         try {
-            hlsInstance = new Hls({
+            hlsInstance = new Hls(isLiveStream ? {
+                enableWorker: true,
+                lowLatencyMode: true,
+                backBufferLength: 20,
+                maxBufferLength: 12,
+                maxMaxBufferLength: 24,
+                maxBufferSize: 20 * 1000 * 1000,
+                maxBufferHole: 0.5,
+                liveSyncDurationCount: 2,
+                liveMaxLatencyDurationCount: 6,
+                manifestLoadingTimeOut: 15000,
+                levelLoadingTimeOut: 15000,
+                fragLoadingTimeOut: 20000,
+                fragLoadingMaxRetry: 2,
+            } : {
                 enableWorker: true,
                 lowLatencyMode: false,
                 backBufferLength: 90,
@@ -1776,7 +1791,11 @@ function setCinemaVideoSource(src, stream, titleText) {
                 if (data.fatal) {
                     switch (data.type) {
                         case Hls.ErrorTypes.NETWORK_ERROR:
-                            try { hlsInstance.startLoad(); } catch { }
+                            if (currentPlayingSubjectId && String(currentPlayingSubjectId).startsWith('sport_') && (_testedServersList || []).length > 1) {
+                                switchBufferingToFastServer();
+                            } else {
+                                try { hlsInstance.startLoad(); } catch { }
+                            }
                             break;
                         case Hls.ErrorTypes.MEDIA_ERROR:
                             try { hlsInstance.recoverMediaError(); } catch { }
@@ -1998,10 +2017,12 @@ function switchBufferingToFastServer() {
     hideBuffering();
     const servers = (activeFallbackServers && activeFallbackServers.length > 0)
         ? activeFallbackServers
-        : (_testedServersList || []).filter(s => s.id !== 'direct');
+        : (_testedServersList || []).filter(s => s.id !== currentSelectedServer);
     if (servers.length > 0) {
-        // Prefer AutoEmbed or MultiEmbed or VidLink (whichever is available)
-        const target = servers.find(s => s.id === 'autoembed') || servers.find(s => s.id === 'multiembed') || servers[0];
+        const curIdx = (_testedServersList || []).findIndex(s => s.id === currentSelectedServer);
+        const nextDirect = (curIdx >= 0 && curIdx + 1 < (_testedServersList || []).length) ? _testedServersList[curIdx + 1] : null;
+        const target = nextDirect || servers.find(s => s.id === 'autoembed') || servers.find(s => s.id === 'multiembed') || servers[0];
+        currentSelectedServer = target.id;
         showToast(`Switching to ${target.name} for instant playback…`, 'info');
         changePlayerServer(target.id);
     } else {
@@ -5786,31 +5807,39 @@ function playLiveSportChannel(channelId, channelName, streamUrl) {
     currentPlayingSubjectId = `sport_${channelId}`;
     currentSeason = 0;
     currentEpisode = 0;
-    activeStreamList = [{
-        source: 'Live Sports HLS',
+    const chObj = (_liveSportsChannels || []).find(c => String(c.id) === String(channelId));
+    const srvList = (chObj && Array.isArray(chObj.servers) && chObj.servers.length > 0)
+        ? chObj.servers
+        : [{ id: 'direct', name: `S1 · ${channelName}`, stream_url: streamUrl }];
+
+    activeStreamList = srvList.map((srv, idx) => ({
+        source: srv.name || `Server ${idx + 1}`,
         format: 'HLS',
         quality: 'HD Live',
         quality_value: 1080,
-        url: streamUrl,
+        url: srv.stream_url,
+        isLive: true,
         headers: {},
-    }];
+    }));
     activeDubsList = [];
     activeCaptionList = [];
-    activeMediaMeta = { title: channelName, type: 'Live Sports', subject_type: 1, cover: null };
-    _testedServersList = [{
-        id: 'direct',
-        name: '🔴 Live Sports HD',
+    activeMediaMeta = { title: channelName, type: 'Live Sports', subject_type: 1, cover: (chObj && (chObj.poster || chObj.logo)) || null };
+    _testedServersList = activeStreamList.map((st, idx) => ({
+        id: idx === 0 ? 'direct' : `direct_${idx + 1}`,
+        name: st.source,
         status: 'healthy',
         latency_ms: 0,
         type: 'direct',
-        stream_meta: activeStreamList[0],
-    }];
+        stream_meta: st,
+    }));
     currentSelectedServer = 'direct';
     const loadingState = document.getElementById('playerLoadingState');
     const errorState = document.getElementById('playerErrorState');
     if (loadingState) loadingState.style.display = 'none';
     if (errorState) errorState.style.display = 'none';
     renderSettingsServerList(_testedServersList, 'direct');
+    renderInPlayerServerDropdown();
+    renderPlayerServerPills();
     renderSettingsAudioList([]);
     renderSettingsSubsList([]);
     playInCinemaModal(encodeURIComponent(JSON.stringify(activeStreamList[0])), 0);

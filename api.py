@@ -4141,6 +4141,50 @@ async def get_live_sports_channels(response: Response):
             "stream_url": f"/api/sports/stream/{urllib.parse.quote(cid, safe='')}",
         })
 
+    # Build Sportzfy/Cricfy-style multi-server failover list per channel (up to 4 servers)
+    def _sport_bucket(ch_obj: Dict[str, Any]) -> str:
+        t = f"{ch_obj['name']} {ch_obj['group']}".lower()
+        if any(k in t for k in ("cricket", "willow", "ipl", "ilt", "psl", "dd sports")):
+            return "cricket"
+        if any(k in t for k in ("soccer", "football", "premier", "liga", "serie", "bundesliga", "isl", "bein", "telemundo", "saudi", "egypt")):
+            return "soccer"
+        if any(k in t for k in ("ufc", "wwe", "fight", "boxing", "combate", "mma")):
+            return "fighting"
+        if any(k in t for k in ("nba", "basket")):
+            return "nba"
+        if any(k in t for k in ("f1", "motor", "nascar", "motogp")):
+            return "motorsport"
+        if any(k in t for k in ("tennis", "atp", "wta")):
+            return "tennis"
+        return ch_obj["group"].lower()
+
+    bucket_pools: Dict[str, List[Dict[str, Any]]] = {}
+    for ch_obj in channels:
+        b = _sport_bucket(ch_obj)
+        bucket_pools.setdefault(b, []).append(ch_obj)
+
+    for ch_obj in channels:
+        b = _sport_bucket(ch_obj)
+        pool = bucket_pools.get(b) or []
+        srvs = [{"id": "direct", "name": f"S1 · {ch_obj['name'][:24]}", "stream_url": ch_obj["stream_url"]}]
+        # Prefer same-prefix/similar-name channels first, then other channels in same sport bucket
+        base_tok = re.sub(r'[^a-z0-9]+', ' ', ch_obj["name"].lower()).strip().split()[:2]
+        same_family = [
+            alt for alt in pool
+            if alt["id"] != ch_obj["id"] and base_tok and base_tok[0] in alt["name"].lower()
+        ]
+        others = [alt for alt in pool if alt["id"] != ch_obj["id"] and alt not in same_family]
+        for idx, alt in enumerate((same_family + others)[:3], start=2):
+            srvs.append({
+                "id": f"direct_{idx}",
+                "name": f"S{idx} · {alt['name'][:24]}",
+                "stream_url": alt["stream_url"],
+            })
+        ch_obj["servers"] = srvs
+
+    # Show active Live Events first, then 24/7 channels
+    channels.sort(key=lambda c: (0 if c["is_live_event"] else 1, c["name"].lower()))
+
     return {
         "available": True,
         "count": len(channels),
