@@ -2754,62 +2754,54 @@ class MovieBoxEngine:
                     "type": s.get("type") or classify_content_type(stype, raw_t)
                 })
 
-        def _fetch_country_filter(tab_id: int, country_name: str, per_page: int = 24) -> List[Dict[str, Any]]:
-            try:
-                f_url = f"{API_BASE}/subject/filter"
-                payload = {
-                    "tabId": tab_id,
-                    "filter": {"sort": "RECOMMEND", "genre": "ALL", "country": country_name, "year": "ALL", "language": "ALL"},
-                    "page": 1,
-                    "perPage": per_page,
-                }
-                r = self.session.post(f_url, headers={"User-Agent": WEB_USER_AGENT, "Referer": "https://movieboxhd.net/"}, json=payload, timeout=8)
-                if r.status_code == 200:
-                    return r.json().get("data", {}).get("items") or []
-            except Exception:
-                pass
-            return []
-
-        def _fetch_regional_queries(queries: List[str], limit: int = 16, series_only: bool = True) -> List[Dict[str, Any]]:
+        def _fetch_regional_queries(queries: List[str], limit: int = 16) -> List[Dict[str, Any]]:
             collected: List[Dict[str, Any]] = []
             seen_q: set = set()
-            def _run_one(q: str):
+            for q in queries:
                 try:
-                    return self.search(q, page=1, per_page=6)
+                    items = self.search(q, page=1, per_page=5)
                 except Exception:
-                    return []
-            with ThreadPoolExecutor(max_workers=4) as q_pool:
-                for items in q_pool.map(_run_one, queries):
-                    for raw_s in items or []:
-                        if not isinstance(raw_s, dict):
-                            continue
-                        stype = raw_s.get("subject_type") if raw_s.get("subject_type") is not None else raw_s.get("subjectType")
-                        if series_only and str(stype) != "2":
-                            continue
-                        sid = str(raw_s.get("subject_id") or raw_s.get("subjectId") or "")
-                        if sid and sid not in seen_q:
-                            seen_q.add(sid)
-                            collected.append(raw_s)
-                            if len(collected) >= limit:
-                                return collected
+                    items = []
+                q_tok = q.lower().split()[0]
+                for raw_s in items or []:
+                    if not isinstance(raw_s, dict):
+                        continue
+                    stype = raw_s.get("subject_type") if raw_s.get("subject_type") is not None else raw_s.get("subjectType")
+                    if str(stype) != "2":
+                        continue
+                    title_low = (raw_s.get("title") or "").lower()
+                    if q_tok and q_tok not in title_low:
+                        continue
+                    sid = str(raw_s.get("subject_id") or raw_s.get("subjectId") or "")
+                    if sid and sid not in seen_q:
+                        seen_q.add(sid)
+                        collected.append(raw_s)
+                        if len(collected) >= limit:
+                            return collected
             return collected
 
-        with ThreadPoolExecutor(max_workers=5) as reg_pool:
-            fut_pk_q = reg_pool.submit(_fetch_regional_queries, ["Kabhi Main Kabhi Tum", "Tere Bin", "Parizaad", "Humsafar", "Ishq Murshid", "Mere Paas Tum Ho", "Zindagi Gulzar Hai", "Jaan Nisar"], 16, True) if len(feed["pakistani_dramas"]) < 12 else None
-            fut_in_f = reg_pool.submit(_fetch_country_filter, 5, "India", 24) if len(feed["indian_dramas"]) < 12 else None
-            fut_in_q = reg_pool.submit(_fetch_regional_queries, ["Mirzapur", "The Family Man", "Farzi", "Sacred Games", "Heeramandi", "Gullak", "Kota Factory"], 16, True) if len(feed["indian_dramas"]) < 12 else None
-            fut_kr_f = reg_pool.submit(_fetch_country_filter, 5, "South Korea", 24) if len(feed["kdrama"]) < 14 else None
-            fut_kr_q = reg_pool.submit(_fetch_regional_queries, ["Squid Game", "Queen of Tears", "Crash Landing on You", "Vincenzo", "My Demon", "All of Us Are Dead"], 16, True) if len(feed["kdrama"]) < 14 else None
-            if fut_pk_q:
-                _append_regional("pakistani_dramas", fut_pk_q.result(), 2)
-            if fut_in_f:
-                _append_regional("indian_dramas", fut_in_f.result(), 2)
-            if fut_in_q and len(feed["indian_dramas"]) < 16:
-                _append_regional("indian_dramas", fut_in_q.result(), 2)
-            if fut_kr_f:
-                _append_regional("kdrama", fut_kr_f.result(), 2)
-            if fut_kr_q and len(feed["kdrama"]) < 14:
-                _append_regional("kdrama", fut_kr_q.result(), 2)
+        reg_cached = app_cache.get("feed:regional_shelves_v2")
+        if isinstance(reg_cached, dict):
+            _append_regional("pakistani_dramas", reg_cached.get("pakistani_dramas") or [], 2)
+            _append_regional("indian_dramas", reg_cached.get("indian_dramas") or [], 2)
+            _append_regional("kdrama", reg_cached.get("kdrama") or [], 2)
+        else:
+            with ThreadPoolExecutor(max_workers=3) as reg_pool:
+                fut_pk_q = reg_pool.submit(_fetch_regional_queries, ["Kabhi Main Kabhi Tum", "Tere Bin", "Parizaad", "Humsafar", "Ishq Murshid", "Mere Paas Tum Ho", "Zindagi Gulzar Hai", "Jaan Nisar", "Suno Chanda", "Ehd-e-Wafa"], 16)
+                fut_in_q = reg_pool.submit(_fetch_regional_queries, ["Mirzapur", "The Family Man", "Farzi", "Sacred Games", "Heeramandi", "Gullak", "Kota Factory", "Scam 1992", "Asur", "Paatal Lok"], 16)
+                fut_kr_q = reg_pool.submit(_fetch_regional_queries, ["Squid Game", "Queen of Tears", "Crash Landing on You", "Vincenzo", "My Demon", "All of Us Are Dead", "Goblin", "Alchemy of Souls", "Business Proposal"], 16)
+                pk_res = fut_pk_q.result()
+                in_res = fut_in_q.result()
+                kr_res = fut_kr_q.result()
+            _append_regional("pakistani_dramas", pk_res, 2)
+            _append_regional("indian_dramas", in_res, 2)
+            _append_regional("kdrama", kr_res, 2)
+            if pk_res or in_res or kr_res:
+                app_cache.set("feed:regional_shelves_v2", {
+                    "pakistani_dramas": pk_res,
+                    "indian_dramas": in_res,
+                    "kdrama": kr_res,
+                }, ttl=86400)
 
         # Derive rich genre and highlight shelves for complete site catalog
         all_collected = []

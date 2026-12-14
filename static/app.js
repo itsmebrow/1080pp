@@ -702,8 +702,8 @@ async function loadHomeFeed() {
     });
 
     try {
-        const bustOnce = !sessionStorage.getItem('home_feed_loaded');
-        if (bustOnce) sessionStorage.setItem('home_feed_loaded', '1');
+        const bustOnce = !sessionStorage.getItem('home_feed_loaded_v2');
+        if (bustOnce) sessionStorage.setItem('home_feed_loaded_v2', '1');
         const qsParams = new URLSearchParams();
         if (bustOnce) qsParams.set('_bust', String(Date.now()));
         if (_geoRegionOverride) qsParams.set('country', _geoRegionOverride);
