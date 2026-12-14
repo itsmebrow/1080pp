@@ -2754,6 +2754,36 @@ class MovieBoxEngine:
                     "type": s.get("type") or classify_content_type(stype, raw_t)
                 })
 
+        _VERIFIED_PAKISTANI_DRAMAS = [
+            {"title": "Dar E Nijaat [Urdu]", "subject_id": "4646055293233816640", "subject_type": 2, "detail_path": "dar-e-nijaat-urdu-e3uWnRUYcx5", "cover": "https://pbcdnw.aoneroom.com/image/2026/07/16/7d1064646fac8ebcfc102677e7e97669.jpg", "rating": "6.6", "genre": "Drama", "year": "2026", "type": "TV Series"},
+            {"title": "Hurmat [Urdu]", "subject_id": "1449535422308280064", "subject_type": 2, "detail_path": "hurmat-urdu-oc4uWY1T4J1", "cover": "https://pbcdnw.aoneroom.com/image/2026/10/21/4265cd366053ac2be1f3c61e0f1f5ff8.jpeg", "rating": "7.0", "genre": "Drama", "year": "2026", "type": "TV Series"},
+            {"title": "Mitti De Baway", "subject_id": "9221458411492110864", "subject_type": 2, "detail_path": "mitti-de-baway-QiUmNyoncZa", "cover": "https://pbcdnw.aoneroom.com/image/2026/08/26/e7b8eaf4049e09b4a3406034e960d4c2.jpg", "rating": "6.1", "genre": "Drama,Romance", "year": "2023", "type": "TV Series"},
+            {"title": "Kabhi Main Kabhi Tum", "subject_id": "4498440180868731576", "subject_type": 2, "detail_path": "kabhi-main-kabhi-tum-0SFCJ12Uim5", "cover": "https://pbcdnw.aoneroom.com/image/2026/01/26/f28021302e6bcb6d2736467f1d5cb61a.jpg", "rating": "9.0", "genre": "Drama", "year": "2024", "type": "TV Series"},
+            {"title": "Tere Bin", "subject_id": "622155938010647256", "subject_type": 2, "detail_path": "tere-bin-2RWnjbOtXJ", "cover": "https://pbcdnw.aoneroom.com/image/2026/01/26/ed020fbe0b74af5df913a51925b1c565.jpg", "rating": "7.4", "genre": "Action,Drama,Romance", "year": "2022", "type": "TV Series"},
+            {"title": "Parizaad", "subject_id": "6782601940695433168", "subject_type": 2, "detail_path": "parizaad-KVFU1J6o258", "cover": "https://pbcdnw.aoneroom.com/image/2026/01/26/f0066fd0bb3c4dfd23f1aa655776fdb3.jpg", "rating": "9.1", "genre": "Drama,Romance", "year": "2021", "type": "TV Series"},
+            {"title": "Ishq Murshid", "subject_id": "2564465962812588680", "subject_type": 2, "detail_path": "ishq-murshid-EQ45Enrhr33", "cover": "https://pbcdnw.aoneroom.com/image/2026/01/26/b8f14f2633833e14f65a7954f1f29803.jpg", "rating": "8.2", "genre": "Romance", "year": "2023", "type": "TV Series"},
+            {"title": "Jaan Nisar", "subject_id": "5812915892472219440", "subject_type": 2, "detail_path": "jaan-nisar-yBSG14qdpV6", "cover": "https://pbcdnw.aoneroom.com/image/2026/01/26/5721a0b9b009635407cadb9d962030e7.jpg", "rating": "6.5", "genre": "Drama", "year": "2024", "type": "TV Series"},
+            {"title": "Humsafar", "subject_id": "1764152695083910224", "subject_type": 2, "detail_path": "humsafar-kET47vXPj62", "cover": "https://pbcdnw.aoneroom.com/image/2026/01/27/20c878ba2421e73886b62b2c6b44ea31.jpg", "rating": "8.9", "genre": "Drama,Romance", "year": "2011", "type": "TV Series"},
+            {"title": "Zindagi Gulzar Hai", "subject_id": "2551962397112188880", "subject_type": 2, "detail_path": "zindagi-gulzar-hai-eXeYU5V0w23", "cover": "https://pbcdnw.aoneroom.com/image/2026/01/27/b1133fb7451a8f719d3c7c0a264d4963.jpg", "rating": "8.9", "genre": "Romance", "year": "2012", "type": "TV Series"},
+            {"title": "Suno Chanda S2", "subject_id": "220342356766245512", "subject_type": 2, "detail_path": "suno-chanda-4UzJNKyahg", "cover": "https://pbcdnw.aoneroom.com/image/2025/12/04/c287b73d3b5027deaf898bb124ac4ccd.jpg", "rating": "8.7", "genre": "Comedy,Drama,Romance", "year": "2019", "type": "TV Series"},
+            {"title": "Hum Tum", "subject_id": "9166322258992841808", "subject_type": 2, "detail_path": "hum-tum-KbMRYFTQ7Va", "cover": "https://pbcdnw.aoneroom.com/image/2026/01/26/7ef1037ea0ac9bc14d0e93ede9180cf9.jpg", "rating": "8.6", "genre": "Comedy,Drama,Family", "year": "2022", "type": "TV Series"},
+        ]
+        _VERIFIED_INDIAN_DRAMAS = [
+            {"title": "Mirzapur [Hindi] S1", "subject_id": "3729187177100706864", "subject_type": 2, "detail_path": "mirzapur-hindi-E0KUPvrItr4", "cover": "https://pbcdnw.aoneroom.com/image/2025/12/04/5799143f5827f849d4db55148bb6a76e.jpg", "rating": "8.4", "genre": "Action,Crime,Drama", "year": "2018", "type": "TV Series"},
+            {"title": "The Family Man [Hindi] S1-S3", "subject_id": "8328189521447764088", "subject_type": 2, "detail_path": "the-family-man-hindi-oO7x1PacdV9", "cover": "https://pbcdnw.aoneroom.com/image/2026/01/26/f18c79ca98e0e4975f42071aaf53ca43.jpg", "rating": "8.7", "genre": "Action,Comedy,Drama", "year": "2019", "type": "TV Series"},
+            {"title": "Farzi [Hindi]", "subject_id": "572586342836831120", "subject_type": 2, "detail_path": "farzi-hindi-qdIy1FZriG", "cover": "https://pbcdnw.aoneroom.com/image/2026/01/26/2ecbcde7be82f1a2d4a3d94d8e98d617.jpg", "rating": "8.3", "genre": "Crime,Drama,Thriller", "year": "2023", "type": "TV Series"},
+            {"title": "Paatal Lok [Hindi] S2", "subject_id": "4040766782179869744", "subject_type": 2, "detail_path": "paatal-lok-hindi-ijPZIbNKuO4", "cover": "https://pbcdnw.aoneroom.com/image/2025/12/04/15bf9389f58c7ad8a89e7b6feba96cd7.jpg", "rating": "8.2", "genre": "Crime,Drama,Thriller", "year": "2025", "type": "TV Series"},
+            {"title": "Sacred Games [Hindi] S2", "subject_id": "1267293364479821112", "subject_type": 2, "detail_path": "sacred-games-hindi-YK0H7msdCv1", "cover": "https://pbcdnw.aoneroom.com/image/2025/12/04/62cf713d0e965ba69bd124eb31800ed4.jpg", "rating": "8.5", "genre": "Action,Crime,Drama", "year": "2019", "type": "TV Series"},
+            {"title": "Gullak S1-S5", "subject_id": "5757949793297391624", "subject_type": 2, "detail_path": "gullak-kuYO14dtlR6", "cover": "https://pbcdnw.aoneroom.com/image/2026/11/29/5e74590e8f6b50f77226843504323673.jpg", "rating": "9.0", "genre": "Comedy,Drama,Family", "year": "2019", "type": "TV Series"},
+            {"title": "Kota Factory [Hindi] S3", "subject_id": "4758796253629219888", "subject_type": 2, "detail_path": "kota-factory-hindi-g4oJTGUkxF5", "cover": "https://pbcdnw.aoneroom.com/image/2025/12/04/a06e702b842560e9e09a31ec079296f5.jpg", "rating": "9.0", "genre": "Comedy,Drama", "year": "2024", "type": "TV Series"},
+            {"title": "Scam 1992: The Harshad Mehta Story [Hindi]", "subject_id": "1195378328996381784", "subject_type": 2, "detail_path": "scam-1992-the-harshad-mehta-story-hindi-KjOLmPpQiq1", "cover": "https://pbcdnw.aoneroom.com/image/2026/01/26/878b8ed766eb0b25639bc0649856fee7.jpg", "rating": "9.2", "genre": "Biography,Crime,Drama", "year": "2020", "type": "TV Series"},
+            {"title": "Asur: Welcome to Your Dark Side S1-S2", "subject_id": "1799121365325207248", "subject_type": 2, "detail_path": "asur-welcome-to-your-dark-side-I49XayGZT82", "cover": "https://pbcdnw.aoneroom.com/image/2026/01/26/a657fbde88edc9d69f5b712b6e2f238c.jpg", "rating": "8.5", "genre": "Crime,Drama,Mystery", "year": "2020", "type": "TV Series"},
+            {"title": "Dahaad", "subject_id": "3736098461305951968", "subject_type": 2, "detail_path": "dahaad-IeadXxYmZr4", "cover": "https://pbcdnw.aoneroom.com/image/2026/01/26/f32f040567ac89d19524a1d54a6c7e1e.jpg", "rating": "7.6", "genre": "Crime,Drama,Mystery", "year": "2023", "type": "TV Series"},
+        ]
+
+        _append_regional("pakistani_dramas", _VERIFIED_PAKISTANI_DRAMAS, 2)
+        _append_regional("indian_dramas", _VERIFIED_INDIAN_DRAMAS, 2)
+
         def _fetch_regional_h5(queries: List[str], limit: int = 14) -> List[Dict[str, Any]]:
             collected: List[Dict[str, Any]] = []
             seen_q: set = set()
@@ -2762,7 +2792,7 @@ class MovieBoxEngine:
                     return q, self.search_h5(q, page=1, per_page=4)
                 except Exception:
                     return q, []
-            with ThreadPoolExecutor(max_workers=6) as q_pool:
+            with ThreadPoolExecutor(max_workers=4) as q_pool:
                 for q, items in q_pool.map(_one, queries):
                     q_tok = q.lower().split()[0]
                     for raw_s in items or []:
@@ -2782,24 +2812,15 @@ class MovieBoxEngine:
                                 return collected
             return collected
 
-        reg_cached = app_cache.get("feed:regional_shelves_v3")
-        if isinstance(reg_cached, dict):
-            _append_regional("pakistani_dramas", reg_cached.get("pakistani_dramas") or [], 2)
-            _append_regional("indian_dramas", reg_cached.get("indian_dramas") or [], 2)
-            _append_regional("kdrama", reg_cached.get("kdrama") or [], 2)
-        else:
-            pk_res = _fetch_regional_h5(["Kabhi Main Kabhi Tum", "Tere Bin", "Parizaad", "Humsafar", "Ishq Murshid", "Mere Paas Tum Ho", "Zindagi Gulzar Hai", "Jaan Nisar"], 14)
-            in_res = _fetch_regional_h5(["Mirzapur", "The Family Man", "Farzi", "Sacred Games", "Heeramandi", "Gullak", "Kota Factory", "Scam 1992"], 14)
-            kr_res = _fetch_regional_h5(["Squid Game", "Queen of Tears", "Crash Landing on You", "Vincenzo", "My Demon", "All of Us Are Dead", "Goblin"], 14)
-            _append_regional("pakistani_dramas", pk_res, 2)
-            _append_regional("indian_dramas", in_res, 2)
-            _append_regional("kdrama", kr_res, 2)
-            if pk_res or in_res or kr_res:
-                app_cache.set("feed:regional_shelves_v3", {
-                    "pakistani_dramas": pk_res,
-                    "indian_dramas": in_res,
-                    "kdrama": kr_res,
-                }, ttl=86400)
+        if len(feed["kdrama"]) < 10:
+            reg_cached = app_cache.get("feed:regional_shelves_v3")
+            if isinstance(reg_cached, dict) and reg_cached.get("kdrama"):
+                _append_regional("kdrama", reg_cached.get("kdrama") or [], 2)
+            else:
+                kr_res = _fetch_regional_h5(["Squid Game", "Queen of Tears", "Crash Landing on You", "Vincenzo", "My Demon", "All of Us Are Dead", "Goblin"], 14)
+                _append_regional("kdrama", kr_res, 2)
+                if kr_res:
+                    app_cache.set("feed:regional_shelves_v3", {"kdrama": kr_res}, ttl=86400)
 
         # Derive rich genre and highlight shelves for complete site catalog
         all_collected = []
