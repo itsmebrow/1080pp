@@ -5710,7 +5710,7 @@ function renderLiveSportsPills(categories) {
     pills.innerHTML = allCats.map(cat => {
         const label = cat === 'all' ? 'All Channels' : (cat === 'live_events' ? '🔴 Live Events' : cat);
         const active = _liveSportsCategory === cat ? 'active' : '';
-        return `<button class="quick-cat-chip ${active}" onclick="filterSportsCategory('${escapeHtml(cat)}')">${escapeHtml(label)}</button>`;
+        return `<button class="sports-cat-pill ${active}" onclick="filterSportsCategory('${escapeHtml(cat)}')">${escapeHtml(label)}</button>`;
     }).join('');
 }
 
@@ -5718,7 +5718,7 @@ function filterSportsCategory(cat) {
     _liveSportsCategory = cat || 'all';
     const pills = document.getElementById('sportsCategoryPills');
     if (pills) {
-        pills.querySelectorAll('.quick-cat-chip').forEach(btn => {
+        pills.querySelectorAll('.sports-cat-pill').forEach(btn => {
             const txt = btn.textContent.trim();
             const isMatch = (_liveSportsCategory === 'all' && txt === 'All Channels') ||
                 (_liveSportsCategory === 'live_events' && txt.includes('Live Events')) ||
@@ -5729,32 +5729,54 @@ function filterSportsCategory(cat) {
     renderLiveSportsGrid();
 }
 
+function _sportVisualMeta(name, group) {
+    const t = `${name} ${group}`.toLowerCase();
+    if (/cricket|willow|ipl|psl|cpl/.test(t)) return { icon: '🏏', bg: 'linear-gradient(135deg,#064e3b,#0f172a)' };
+    if (/soccer|football|premier|liga|serie|bundesliga|isl|ucl|fifa|bein/.test(t)) return { icon: '⚽', bg: 'linear-gradient(135deg,#1e3a8a,#0f172a)' };
+    if (/nba|basket/.test(t)) return { icon: '🏀', bg: 'linear-gradient(135deg,#7c2d12,#0f172a)' };
+    if (/ufc|wwe|fight|boxing|combate|mma/.test(t)) return { icon: '🥊', bg: 'linear-gradient(135deg,#7f1d1d,#0f172a)' };
+    if (/f1|motor|nascar|motogp|racing/.test(t)) return { icon: '🏎️', bg: 'linear-gradient(135deg,#701a75,#0f172a)' };
+    if (/tennis|wta|atp/.test(t)) return { icon: '🎾', bg: 'linear-gradient(135deg,#3f6212,#0f172a)' };
+    if (/nhl|hockey/.test(t)) return { icon: '🏒', bg: 'linear-gradient(135deg,#164e63,#0f172a)' };
+    return { icon: '📺', bg: 'linear-gradient(135deg,#1e293b,#090d16)' };
+}
+
 function renderLiveSportsGrid() {
     const grid = document.getElementById('sportsCatalogGrid');
     if (!grid) return;
+    const q = (document.getElementById('sportsSearchInput')?.value || '').trim().toLowerCase();
     let list = _liveSportsChannels;
     if (_liveSportsCategory === 'live_events') {
         list = list.filter(c => c.is_live_event);
     } else if (_liveSportsCategory !== 'all') {
         list = list.filter(c => c.group === _liveSportsCategory);
     }
+    if (q) {
+        list = list.filter(c => `${c.name} ${c.group}`.toLowerCase().includes(q));
+    }
     if (!list.length) {
-        grid.innerHTML = '<div class="grid-loading">No live channels in this category right now.</div>';
+        grid.innerHTML = '<div class="grid-loading" style="grid-column:1/-1;">No live channels match this filter right now.</div>';
         return;
     }
-    grid.innerHTML = list.map(ch => `
-        <div class="movie-card" onclick="playLiveSportChannel('${escapeHtml(ch.id)}', '${escapeHtml(ch.name.replace(/'/g, "\\'"))}', '${escapeHtml(ch.stream_url)}')">
-            <div class="card-poster" style="display:flex;align-items:center;justify-content:center;background:linear-gradient(135deg,#0f172a,#1e293b);padding:14px;text-align:center;">
-                ${ch.logo ? `<img src="${escapeHtml(ch.logo)}" alt="${escapeHtml(ch.name)}" loading="lazy" style="max-height:70%;max-width:85%;object-fit:contain;" onerror="this.style.display='none'">` : `<span style="font-size:28px;">🏆</span>`}
-                <span class="card-badge" style="background:#ef4444;color:#fff;font-weight:800;">● LIVE</span>
-                <div class="card-play-overlay"><div class="play-circle">▶</div></div>
+    grid.innerHTML = list.map(ch => {
+        const vis = _sportVisualMeta(ch.name, ch.group);
+        return `
+        <div class="sport-card" onclick="playLiveSportChannel('${escapeHtml(ch.id)}', '${escapeHtml(ch.name.replace(/'/g, "\\'"))}', '${escapeHtml(ch.stream_url)}')">
+            <div class="sport-card-banner" style="background:${vis.bg};">
+                <span class="sport-live-pill">● LIVE</span>
+                <span class="sport-group-pill">${escapeHtml(ch.group)}</span>
+                ${ch.logo
+                    ? `<img src="${escapeHtml(ch.logo)}" alt="${escapeHtml(ch.name)}" loading="lazy" style="max-height:62%;max-width:75%;object-fit:contain;" onerror="this.outerHTML='<span style=&quot;font-size:38px;&quot;>${vis.icon}</span>'">`
+                    : `<span style="font-size:38px;">${vis.icon}</span>`}
+                <div class="sport-play-btn">▶</div>
             </div>
-            <div class="card-info">
-                <div class="card-title">${escapeHtml(ch.name)}</div>
-                <div class="card-meta"><span>${escapeHtml(ch.group)}</span></div>
+            <div class="sport-card-body">
+                <div class="sport-card-title">${escapeHtml(ch.name)}</div>
+                <div class="sport-card-sub">${escapeHtml(ch.group)}</div>
             </div>
         </div>
-    `).join('');
+        `;
+    }).join('');
 }
 
 function playLiveSportChannel(channelId, channelName, streamUrl) {
@@ -5783,10 +5805,15 @@ function playLiveSportChannel(channelId, channelName, streamUrl) {
         stream_meta: activeStreamList[0],
     }];
     currentSelectedServer = 'direct';
+    const loadingState = document.getElementById('playerLoadingState');
+    const errorState = document.getElementById('playerErrorState');
+    if (loadingState) loadingState.style.display = 'none';
+    if (errorState) errorState.style.display = 'none';
     renderSettingsServerList(_testedServersList, 'direct');
     renderSettingsAudioList([]);
     renderSettingsSubsList([]);
     playInCinemaModal(encodeURIComponent(JSON.stringify(activeStreamList[0])), 0);
+    ensurePlaybackStarted(0);
 }
 
 function renderWatchlistGrid() {
