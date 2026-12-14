@@ -4142,6 +4142,7 @@ async def get_live_sports_channels(response: Response):
         })
 
     # Build Sportzfy/Cricfy-style multi-server failover list per channel (up to 4 servers)
+    # Only group true alternate streams: same match for "A vs B" events, or same broadcaster/sport for 24/7 channels.
     def _sport_bucket(ch_obj: Dict[str, Any]) -> str:
         t = f"{ch_obj['name']} {ch_obj['group']}".lower()
         if any(k in t for k in ("cricket", "willow", "ipl", "ilt", "psl", "dd sports")):
@@ -4158,23 +4159,44 @@ async def get_live_sports_channels(response: Response):
             return "tennis"
         return ch_obj["group"].lower()
 
+    def _match_key(name: str) -> str:
+        low = re.sub(r'\([^)]*\)', ' ', name.lower())
+        if " vs " not in low:
+            return ""
+        parts = [re.sub(r'[^a-z0-9]+', ' ', p).strip() for p in low.split(" vs ", 1)]
+        if len(parts) == 2 and parts[0] and parts[1]:
+            return "|".join(sorted(parts))
+        return ""
+
+    match_pools: Dict[str, List[Dict[str, Any]]] = {}
     bucket_pools: Dict[str, List[Dict[str, Any]]] = {}
     for ch_obj in channels:
-        b = _sport_bucket(ch_obj)
-        bucket_pools.setdefault(b, []).append(ch_obj)
+        mk = _match_key(ch_obj["name"])
+        if mk:
+            match_pools.setdefault(mk, []).append(ch_obj)
+        elif not ch_obj["is_live_event"]:
+            b = _sport_bucket(ch_obj)
+            bucket_pools.setdefault(b, []).append(ch_obj)
 
     for ch_obj in channels:
-        b = _sport_bucket(ch_obj)
-        pool = bucket_pools.get(b) or []
         srvs = [{"id": "direct", "name": f"S1 · {ch_obj['name'][:24]}", "stream_url": ch_obj["stream_url"]}]
-        # Prefer same-prefix/similar-name channels first, then other channels in same sport bucket
-        base_tok = re.sub(r'[^a-z0-9]+', ' ', ch_obj["name"].lower()).strip().split()[:2]
-        same_family = [
-            alt for alt in pool
-            if alt["id"] != ch_obj["id"] and base_tok and base_tok[0] in alt["name"].lower()
-        ]
-        others = [alt for alt in pool if alt["id"] != ch_obj["id"] and alt not in same_family]
-        for idx, alt in enumerate((same_family + others)[:3], start=2):
+        mk = _match_key(ch_obj["name"])
+        if mk:
+            alts = [alt for alt in (match_pools.get(mk) or []) if alt["id"] != ch_obj["id"]]
+        elif not ch_obj["is_live_event"]:
+            b = _sport_bucket(ch_obj)
+            pool = bucket_pools.get(b) or []
+            base_tok = re.sub(r'[^a-z0-9]+', ' ', ch_obj["name"].lower()).strip().split()[:2]
+            same_family = [
+                alt for alt in pool
+                if alt["id"] != ch_obj["id"] and base_tok and base_tok[0] in alt["name"].lower()
+            ]
+            others = [alt for alt in pool if alt["id"] != ch_obj["id"] and alt not in same_family]
+            alts = same_family + others
+        else:
+            alts = []
+
+        for idx, alt in enumerate(alts[:3], start=2):
             srvs.append({
                 "id": f"direct_{idx}",
                 "name": f"S{idx} · {alt['name'][:24]}",

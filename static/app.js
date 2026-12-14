@@ -429,6 +429,9 @@ function switchTab(tabId) {
 
     window.scrollTo({ top: 0, behavior: 'smooth' });
 
+    if (tabId !== 'sports' && typeof _stopSportsPreviews === 'function') {
+        _stopSportsPreviews();
+    }
     if (tabId === 'movies' && !document.getElementById('moviesCatalogGrid').dataset.loaded) {
         loadMovies(1);
     } else if (tabId === 'series' && !document.getElementById('seriesCatalogGrid').dataset.loaded) {
@@ -5762,6 +5765,169 @@ function _sportVisualMeta(name, group) {
     return { icon: '📺', bg: 'linear-gradient(135deg,#1e293b,#090d16)' };
 }
 
+const _sportsPreviewCache = new Map();
+let _sportsPreviewObserver = null;
+let _sportsPreviewQueue = [];
+let _sportsPreviewActive = 0;
+const _sportsPreviewInFlight = new Set();
+const _sportsPreviewAborters = new Set();
+
+function _stopSportsPreviews() {
+    _sportsPreviewQueue = [];
+    if (_sportsPreviewObserver) {
+        _sportsPreviewObserver.disconnect();
+        _sportsPreviewObserver = null;
+    }
+    _sportsPreviewAborters.forEach(fn => { try { fn(); } catch (_) {} });
+    _sportsPreviewAborters.clear();
+    _sportsPreviewInFlight.clear();
+    _sportsPreviewActive = 0;
+}
+
+function _applySportsPreviewToCard(channelId, dataUrl) {
+    document.querySelectorAll(`.sport-card[data-sport-id="${CSS.escape(String(channelId))}"] .sport-card-banner`).forEach(banner => {
+        let img = banner.querySelector('img.sport-banner-img');
+        if (!img) {
+            img = document.createElement('img');
+            img.className = 'sport-banner-img';
+            img.style.cssText = 'width:100%;height:100%;object-fit:cover;';
+            banner.prepend(img);
+        }
+        img.src = dataUrl;
+        img.alt = 'Live preview';
+    });
+}
+
+function _pumpSportsPreviewQueue() {
+    while (_sportsPreviewActive < 2 && _sportsPreviewQueue.length > 0) {
+        const job = _sportsPreviewQueue.shift();
+        if (!job || _sportsPreviewInFlight.has(job.id)) continue;
+        const cached = _sportsPreviewCache.get(job.id);
+        if (cached && (Date.now() - cached.ts) < 180000) {
+            _applySportsPreviewToCard(job.id, cached.url);
+            continue;
+        }
+        _sportsPreviewActive++;
+        _sportsPreviewInFlight.add(job.id);
+        _captureSportsFrame(job.id, job.streamUrl).finally(() => {
+            _sportsPreviewActive = Math.max(0, _sportsPreviewActive - 1);
+            _sportsPreviewInFlight.delete(job.id);
+            _pumpSportsPreviewQueue();
+        });
+    }
+}
+
+function _captureSportsFrame(channelId, streamUrl) {
+    return new Promise((resolve) => {
+        let done = false;
+        let hls = null;
+        let timer = null;
+        const video = document.createElement('video');
+        video.muted = true;
+        video.playsInline = true;
+        video.autoplay = true;
+        video.crossOrigin = 'anonymous';
+
+        const cleanup = () => {
+            if (done) return;
+            done = true;
+            if (timer) clearTimeout(timer);
+            _sportsPreviewAborters.delete(cleanup);
+            try { if (hls) hls.destroy(); } catch (_) {}
+            try {
+                video.pause();
+                video.removeAttribute('src');
+                video.load();
+            } catch (_) {}
+            resolve();
+        };
+        _sportsPreviewAborters.add(cleanup);
+
+        const grabFrame = () => {
+            if (done || !video.videoWidth || !video.videoHeight) return;
+            try {
+                const canvas = document.createElement('canvas');
+                canvas.width = 320;
+                canvas.height = 180;
+                const ctx = canvas.getContext('2d');
+                ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+                const dataUrl = canvas.toDataURL('image/jpeg', 0.72);
+                if (dataUrl && dataUrl.length > 1200) {
+                    _sportsPreviewCache.set(channelId, { url: dataUrl, ts: Date.now() });
+                    _applySportsPreviewToCard(channelId, dataUrl);
+                }
+            } catch (_) {}
+            cleanup();
+        };
+
+        timer = setTimeout(cleanup, 7000);
+        video.addEventListener('loadeddata', grabFrame, { once: true });
+        video.addEventListener('canplay', grabFrame, { once: true });
+        video.addEventListener('timeupdate', () => {
+            if (video.videoWidth > 0 && video.readyState >= 2) grabFrame();
+        });
+        video.addEventListener('error', cleanup, { once: true });
+
+        if (typeof Hls !== 'undefined' && Hls.isSupported()) {
+            hls = new Hls({
+                enableWorker: true,
+                lowLatencyMode: true,
+                maxBufferLength: 4,
+                maxMaxBufferLength: 6,
+                manifestLoadingTimeOut: 6000,
+                levelLoadingTimeOut: 6000,
+                fragLoadingTimeOut: 6500,
+            });
+            hls.on(Hls.Events.MANIFEST_PARSED, () => {
+                video.play().catch(() => {});
+            });
+            hls.on(Hls.Events.ERROR, (_, data) => {
+                if (data && data.fatal) cleanup();
+            });
+            hls.loadSource(streamUrl);
+            hls.attachMedia(video);
+        } else if (video.canPlayType('application/vnd.apple.mpegurl')) {
+            video.src = streamUrl;
+            video.play().catch(() => {});
+        } else {
+            cleanup();
+        }
+    });
+}
+
+function _scheduleSportsPreviews() {
+    _stopSportsPreviews();
+    const cards = document.querySelectorAll('#sportsCatalogGrid .sport-card[data-sport-id]');
+    if (!cards.length) return;
+    const queueCard = (card) => {
+        const id = card.getAttribute('data-sport-id');
+        const streamUrl = card.getAttribute('data-sport-stream');
+        if (!id || !streamUrl) return;
+        const cached = _sportsPreviewCache.get(id);
+        if (cached && (Date.now() - cached.ts) < 180000) {
+            _applySportsPreviewToCard(id, cached.url);
+            return;
+        }
+        if (!_sportsPreviewQueue.some(j => j.id === id) && !_sportsPreviewInFlight.has(id)) {
+            _sportsPreviewQueue.push({ id, streamUrl });
+            _pumpSportsPreviewQueue();
+        }
+    };
+    if ('IntersectionObserver' in window) {
+        _sportsPreviewObserver = new IntersectionObserver((entries) => {
+            entries.forEach(entry => {
+                if (entry.isIntersecting) {
+                    _sportsPreviewObserver?.unobserve(entry.target);
+                    queueCard(entry.target);
+                }
+            });
+        }, { rootMargin: '180px 0px' });
+        cards.forEach(c => _sportsPreviewObserver.observe(c));
+    } else {
+        Array.from(cards).slice(0, 12).forEach(queueCard);
+    }
+}
+
 function renderLiveSportsGrid() {
     const grid = document.getElementById('sportsCatalogGrid');
     if (!grid) return;
@@ -5776,18 +5942,20 @@ function renderLiveSportsGrid() {
         list = list.filter(c => `${c.name} ${c.group}`.toLowerCase().includes(q));
     }
     if (!list.length) {
+        _stopSportsPreviews();
         grid.innerHTML = '<div class="grid-loading" style="grid-column:1/-1;">No live channels match this filter right now.</div>';
         return;
     }
     grid.innerHTML = list.map(ch => {
         const vis = _sportVisualMeta(ch.name, ch.group);
-        const imgSrc = ch.logo || ch.poster || '';
+        const cached = _sportsPreviewCache.get(String(ch.id));
+        const imgSrc = (cached && (Date.now() - cached.ts) < 180000) ? cached.url : (ch.logo || ch.poster || '');
         const subText = ch.match || ch.group;
         return `
-        <div class="sport-card" style="cursor:pointer;" onclick="playLiveSportChannel('${escapeHtml(ch.id)}', '${escapeHtml(ch.name.replace(/'/g, "\\'"))}', '${escapeHtml(ch.stream_url)}')">
+        <div class="sport-card" data-sport-id="${escapeHtml(ch.id)}" data-sport-stream="${escapeHtml(ch.stream_url)}" style="cursor:pointer;" onclick="playLiveSportChannel('${escapeHtml(ch.id)}', '${escapeHtml(ch.name.replace(/'/g, "\\'"))}', '${escapeHtml(ch.stream_url)}')">
             <div class="sport-card-banner" style="background:${vis.bg};padding:0;">
                 ${imgSrc
-                    ? `<img src="${escapeHtml(imgSrc)}" alt="${escapeHtml(ch.name)}" loading="lazy" style="width:100%;height:100%;object-fit:cover;" onerror="this.outerHTML='<span style=&quot;font-size:38px;&quot;>${vis.icon}</span>'">`
+                    ? `<img class="sport-banner-img" src="${escapeHtml(imgSrc)}" alt="${escapeHtml(ch.name)}" loading="lazy" style="width:100%;height:100%;object-fit:cover;" onerror="this.outerHTML='<span style=&quot;font-size:38px;&quot;>${vis.icon}</span>'">`
                     : `<span style="font-size:38px;">${vis.icon}</span>`}
                 <span class="sport-group-pill">${escapeHtml(ch.group)}</span>
                 <div class="sport-play-btn">▶</div>
@@ -5799,9 +5967,11 @@ function renderLiveSportsGrid() {
         </div>
         `;
     }).join('');
+    _scheduleSportsPreviews();
 }
 
 function playLiveSportChannel(channelId, channelName, streamUrl) {
+    _stopSportsPreviews();
     window._failedStreamUrls = new Set();
     window._triedTier2Fallback = true;
     currentPlayingSubjectId = `sport_${channelId}`;
