@@ -12,6 +12,10 @@ export interface AdmobPolicyConfig {
   ump_consent_required: boolean;
   privacy_policy_url: string;
   backfill_network: string;
+  high_cpm_formats_only?: boolean;
+  rewarded_enabled?: boolean;
+  interstitial_enabled?: boolean;
+  adaptive_banner_enabled?: boolean;
 }
 
 export interface RemoteAdConfig {
@@ -25,16 +29,26 @@ export interface RemoteAdConfig {
     banner_detail_unit_id: string;
     interstitial_transition_unit_id: string;
     rewarded_unlock_unit_id: string;
+    test_device_ids?: string[];
     policy: AdmobPolicyConfig;
   };
-  monetag?: { enabled: boolean; direct_link?: string };
-  adsterra?: { enabled: boolean; direct_link?: string };
 }
 
 const APP_LAUNCH_AT_MS = Date.now();
 let cachedConfig: RemoteAdConfig | null = null;
 let lastInterstitialAtMs = 0;
 let sessionInterstitialCount = 0;
+let sdkInitialized = false;
+let loadedInterstitial: any = null;
+let loadedRewarded: any = null;
+
+function getNativeAdsModule(): any {
+  try {
+    return require('react-native-google-mobile-ads');
+  } catch {
+    return null;
+  }
+}
 
 export async function getAdConfig(): Promise<RemoteAdConfig> {
   if (cachedConfig) return cachedConfig;
@@ -68,10 +82,92 @@ export async function getAdConfig(): Promise<RemoteAdConfig> {
         kids_mode_no_midroll_under_seconds: 300,
         ump_consent_required: true,
         privacy_policy_url: 'https://movieverse.click/privacy',
-        backfill_network: 'monetag_adsterra',
+        backfill_network: 'admob_high_cpm_only',
+        high_cpm_formats_only: true,
+        rewarded_enabled: true,
+        interstitial_enabled: true,
+        adaptive_banner_enabled: true,
       },
     },
   };
+}
+
+export async function initMobileAdsWithConsent(): Promise<void> {
+  if (sdkInitialized) return;
+  const cfg = await getAdConfig();
+  if (!cfg.enabled || !cfg.admob?.enabled) return;
+  const gma = getNativeAdsModule();
+  if (!gma) return;
+
+  try {
+    const mobileAds = gma.default;
+    const { AdsConsent } = gma;
+    if (AdsConsent && cfg.admob.policy?.ump_consent_required !== false) {
+      try {
+        const info = await AdsConsent.requestInfoUpdate();
+        if (info?.isConsentFormAvailable) {
+          await AdsConsent.loadAndShowConsentFormIfRequired();
+        }
+      } catch {
+        // Proceed if non-EEA or offline
+      }
+    }
+    if (cfg.admob.test_device_ids?.length && mobileAds().setRequestConfiguration) {
+      await mobileAds().setRequestConfiguration({
+        testDeviceIdentifiers: cfg.admob.test_device_ids,
+      });
+    }
+    await mobileAds().initialize();
+    sdkInitialized = true;
+    preloadHighCpmInterstitial(cfg);
+    preloadRewardedUnlock(cfg);
+  } catch {
+    // Native module unavailable in Expo Go
+  }
+}
+
+export function preloadHighCpmInterstitial(cfg: RemoteAdConfig): void {
+  const gma = getNativeAdsModule();
+  if (!gma || !sdkInitialized || loadedInterstitial) return;
+  const unitId = cfg.admob?.interstitial_transition_unit_id;
+  if (!unitId) return;
+  try {
+    const { InterstitialAd, AdEventType } = gma;
+    const ad = InterstitialAd.createForAdRequest(unitId, { requestNonPersonalizedAdsOnly: false });
+    ad.addAdEventListener(AdEventType.LOADED, () => {
+      loadedInterstitial = ad;
+    });
+    ad.addAdEventListener(AdEventType.CLOSED, () => {
+      loadedInterstitial = null;
+      preloadHighCpmInterstitial(cfg);
+    });
+    ad.addAdEventListener(AdEventType.ERROR, () => {
+      loadedInterstitial = null;
+    });
+    ad.load();
+  } catch {}
+}
+
+export function preloadRewardedUnlock(cfg: RemoteAdConfig): void {
+  const gma = getNativeAdsModule();
+  if (!gma || !sdkInitialized || loadedRewarded) return;
+  const unitId = cfg.admob?.rewarded_unlock_unit_id;
+  if (!unitId) return;
+  try {
+    const { RewardedAd, RewardedAdEventType, AdEventType } = gma;
+    const ad = RewardedAd.createForAdRequest(unitId);
+    ad.addAdEventListener(RewardedAdEventType.LOADED, () => {
+      loadedRewarded = ad;
+    });
+    ad.addAdEventListener(AdEventType.CLOSED, () => {
+      loadedRewarded = null;
+      preloadRewardedUnlock(cfg);
+    });
+    ad.addAdEventListener(AdEventType.ERROR, () => {
+      loadedRewarded = null;
+    });
+    ad.load();
+  } catch {}
 }
 
 export function isPastColdStartGrace(cfg: RemoteAdConfig): boolean {
@@ -81,6 +177,7 @@ export function isPastColdStartGrace(cfg: RemoteAdConfig): boolean {
 
 export function canShowBrowseBanner(cfg: RemoteAdConfig, isPlayerActive: boolean): boolean {
   if (!cfg.enabled || !cfg.admob?.enabled) return false;
+  if (cfg.admob.policy?.adaptive_banner_enabled === false) return false;
   if (isPlayerActive && !(cfg.admob.policy?.player_ads_allowed ?? false)) return false;
   return isPastColdStartGrace(cfg);
 }
@@ -94,6 +191,7 @@ export function canShowTransitionInterstitial(
 ): boolean {
   if (isSpinnerVisible) return false;
   if (!cfg.enabled || !cfg.admob?.enabled) return false;
+  if (cfg.admob.policy?.interstitial_enabled === false) return false;
   if (!isPastColdStartGrace(cfg)) return false;
   const maxSession = Math.min(6, cfg.admob.policy?.interstitial_max_per_session ?? 6);
   if (sessionInterstitialCount >= maxSession) return false;
@@ -101,20 +199,51 @@ export function canShowTransitionInterstitial(
   return Date.now() - lastInterstitialAtMs >= minGapMs;
 }
 
-export function scheduleDebouncedTransitionAd(
-  cfg: RemoteAdConfig,
+export async function showHighCpmTransitionInterstitial(
   reason: TransitionReason,
-  isSpinnerVisible: boolean,
-  showFn: () => void
-): () => void {
-  if (!canShowTransitionInterstitial(cfg, reason, isSpinnerVisible)) {
-    return () => {};
+  isSpinnerVisible: boolean
+): Promise<boolean> {
+  const cfg = await getAdConfig();
+  if (!canShowTransitionInterstitial(cfg, reason, isSpinnerVisible) || !loadedInterstitial) {
+    return false;
   }
   const debounceMs = Math.min(500, Math.max(300, cfg.admob?.policy?.interstitial_debounce_ms ?? 400));
-  const timer = setTimeout(() => {
-    lastInterstitialAtMs = Date.now();
-    sessionInterstitialCount += 1;
-    showFn();
-  }, debounceMs);
-  return () => clearTimeout(timer);
+  return new Promise((resolve) => {
+    setTimeout(() => {
+      if (!loadedInterstitial) return resolve(false);
+      try {
+        lastInterstitialAtMs = Date.now();
+        sessionInterstitialCount += 1;
+        loadedInterstitial.show();
+        resolve(true);
+      } catch {
+        resolve(false);
+      }
+    }, debounceMs);
+  });
+}
+
+export async function showRewardedUnlock(onEarned: () => void): Promise<boolean> {
+  const cfg = await getAdConfig();
+  if (!cfg.enabled || !cfg.admob?.enabled || cfg.admob.policy?.rewarded_enabled === false) {
+    onEarned();
+    return false;
+  }
+  const gma = getNativeAdsModule();
+  if (!gma || !loadedRewarded) {
+    onEarned();
+    return false;
+  }
+  try {
+    const { RewardedAdEventType } = gma;
+    const unsub = loadedRewarded.addAdEventListener(RewardedAdEventType.EARNED_REWARD, () => {
+      unsub();
+      onEarned();
+    });
+    loadedRewarded.show();
+    return true;
+  } catch {
+    onEarned();
+    return false;
+  }
 }

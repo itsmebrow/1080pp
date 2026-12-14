@@ -1,6 +1,6 @@
 import { CONFIG } from '../config';
 
-const BASE = CONFIG.APP_URL.replace(/\/$/, '');
+export const BASE = CONFIG.APP_URL.replace(/\/$/, '');
 
 export interface MovieCard {
   subject_id: string;

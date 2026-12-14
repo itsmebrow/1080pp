@@ -56,7 +56,11 @@
       "kids_mode_no_midroll_under_seconds": 300,
       "ump_consent_required": true,
       "privacy_policy_url": "https://movieverse.click/privacy",
-      "backfill_network": "monetag_adsterra"
+      "backfill_network": "admob_high_cpm_only",
+      "high_cpm_formats_only": true,
+      "rewarded_enabled": true,
+      "interstitial_enabled": true,
+      "adaptive_banner_enabled": true
     }
   }
 }

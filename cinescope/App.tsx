@@ -21,6 +21,7 @@ import DetailScreen from './screens/DetailScreen';
 import PlayerScreen from './screens/PlayerScreen';
 import { UpdateModal } from './components/UpdateModal';
 import { checkForAppUpdate, cleanupUpdateInstallers, UpdateInfo } from './services/updateService';
+import { initMobileAdsWithConsent } from './services/admobPolicy';
 import { api } from './services/api';
 import { useDownloads } from './services/downloadService';
 import { CONFIG } from './config';
@@ -182,6 +183,10 @@ export default function App() {
       }
     });
   };
+
+  useEffect(() => {
+    initMobileAdsWithConsent().catch(() => {});
+  }, []);
 
   if (showSplash) {
     return (
