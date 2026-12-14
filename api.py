@@ -2475,6 +2475,7 @@ class MovieBoxEngine:
             "bollywood": [],
             "south_indian": [],
             "pakistani_dramas": [],
+            "indian_dramas": [],
             "kdrama": [],
             "series": [],
             "anime": [],
@@ -2766,41 +2767,48 @@ class MovieBoxEngine:
                 pass
             return []
 
-        def _fetch_regional_queries(queries: List[str], limit: int = 24) -> List[Dict[str, Any]]:
+        def _fetch_regional_queries(queries: List[str], limit: int = 20, series_only: bool = True) -> List[Dict[str, Any]]:
             collected: List[Dict[str, Any]] = []
             seen_q: set = set()
-            for q in queries:
-                if len(collected) >= limit:
-                    break
+            def _run_one(q: str):
                 try:
-                    res = self.api_request("POST", "/wefeed-mobile-bff/subject-api/search", body_dict={"keyword": q, "page": 1, "perPage": 12})
-                    for s in (res.get("data") or {}).get("items") or []:
+                    return self.search_h5(q, page=1, per_page=8)
+                except Exception:
+                    return []
+            with ThreadPoolExecutor(max_workers=4) as q_pool:
+                for items in q_pool.map(_run_one, queries):
+                    for raw_s in items or []:
+                        s = raw_s.get("subject", raw_s) if isinstance(raw_s, dict) else None
+                        if not isinstance(s, dict):
+                            continue
+                        if series_only and s.get("subjectType") not in (2, "2"):
+                            continue
                         sid = str(s.get("subjectId") or "")
                         if sid and sid not in seen_q:
                             seen_q.add(sid)
                             collected.append(s)
-                except Exception:
-                    continue
+                            if len(collected) >= limit:
+                                return collected
             return collected
 
         with ThreadPoolExecutor(max_workers=4) as reg_pool:
-            fut_pk_f = reg_pool.submit(_fetch_country_filter, 5, "Pakistan", 24) if len(feed["pakistani_dramas"]) < 14 else None
-            fut_pk_q = reg_pool.submit(_fetch_regional_queries, ["Pakistani drama", "Kabhi Main Kabhi Tum", "Tere Bin", "Parizaad", "Humsafar"], 20) if len(feed["pakistani_dramas"]) < 14 else None
+            fut_pk_q = reg_pool.submit(_fetch_regional_queries, ["Kabhi Main Kabhi Tum", "Tere Bin", "Parizaad", "Humsafar", "Ishq Murshid", "Mere Paas Tum Ho", "Zindagi Gulzar Hai", "Jaan Nisar"], 18, True) if len(feed["pakistani_dramas"]) < 12 else None
+            fut_in_q = reg_pool.submit(_fetch_regional_queries, ["Mirzapur", "Panchayat", "The Family Man", "Farzi", "Sacred Games", "Heeramandi", "Gullak", "Kota Factory"], 18, True) if len(feed["indian_dramas"]) < 12 else None
             fut_kr_f = reg_pool.submit(_fetch_country_filter, 5, "South Korea", 24) if len(feed["kdrama"]) < 14 else None
-            fut_kr_q = reg_pool.submit(_fetch_regional_queries, ["Korean drama", "Queen of Tears", "Squid Game", "Crash Landing on You", "Vincenzo"], 20) if len(feed["kdrama"]) < 14 else None
-            if fut_pk_f:
-                _append_regional("pakistani_dramas", fut_pk_f.result(), 2)
-            if fut_pk_q and len(feed["pakistani_dramas"]) < 16:
+            fut_kr_q = reg_pool.submit(_fetch_regional_queries, ["Squid Game", "Queen of Tears", "Crash Landing on You", "Vincenzo", "My Demon", "All of Us Are Dead", "Goblin"], 18, True) if len(feed["kdrama"]) < 14 else None
+            if fut_pk_q:
                 _append_regional("pakistani_dramas", fut_pk_q.result(), 2)
+            if fut_in_q:
+                _append_regional("indian_dramas", fut_in_q.result(), 2)
             if fut_kr_f:
                 _append_regional("kdrama", fut_kr_f.result(), 2)
-            if fut_kr_q and len(feed["kdrama"]) < 16:
+            if fut_kr_q and len(feed["kdrama"]) < 14:
                 _append_regional("kdrama", fut_kr_q.result(), 2)
 
         # Derive rich genre and highlight shelves for complete site catalog
         all_collected = []
         seen_all = set()
-        for k in ["trending", "cinema", "hollywood", "series", "bollywood", "south_indian", "pakistani_dramas", "kdrama", "asian_drama", "anime"]:
+        for k in ["trending", "cinema", "hollywood", "series", "bollywood", "south_indian", "pakistani_dramas", "indian_dramas", "kdrama", "asian_drama", "anime"]:
             for it in feed.get(k, []):
                 if it["subject_id"] not in seen_all:
                     seen_all.add(it["subject_id"])
@@ -5852,7 +5860,7 @@ def get_movies(page: int = 1, per_page: int = 24, sort: str = "RECOMMEND", categ
     feed = engine.get_curated_feed()
 
     # Dedicated shelf category direct access
-    shelf_keys = ["hollywood", "bollywood", "cinema", "south_indian", "pakistani_dramas", "kdrama", "trending", "action", "scifi", "comedy", "horror", "top_rated", "new_releases"]
+    shelf_keys = ["hollywood", "bollywood", "cinema", "south_indian", "pakistani_dramas", "indian_dramas", "kdrama", "trending", "action", "scifi", "comedy", "horror", "top_rated", "new_releases"]
     if category in shelf_keys:
         items = feed.get(category, [])
         total = len(items)
