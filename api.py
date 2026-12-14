@@ -454,6 +454,8 @@ _SHARED_CACHE_PREFIXES = (
     "unified_dubs_done_v2:",
     "card:",
     "detail_path:",
+    "sibling_ids:",
+    "preferred_sibling:",
 )
 
 class SimpleCache:
@@ -3457,17 +3459,86 @@ def _unified_search_service(q: str, page: int = 1, limit: int = 20, force_refres
             except Exception:
                 pass
 
-    seen_titles = set()
-    merged: List[Dict[str, Any]] = []
-    for item in (results + cm_results):
-        if _is_music_junk(item) or is_adult_content(item):
+    # Solution #1 + #3: Collapse duplicate same-title/same-type/same-language/same-era cards into one
+    # (preferring proven working MovieBox entries over known-dead or tt* entries) and store sibling_ids for auto-failover.
+    def _item_health_score(it: Dict[str, Any]) -> tuple:
+        sid_s = str(it.get("subject_id") or "")
+        is_dead = 1 if app_cache.get(f"preferred_sibling:{sid_s}") else 0
+        is_mb = 1 if (sid_s and not sid_s.startswith("tt")) else 0
+        has_dpath = 1 if it.get("detail_path") else 0
+        not_cs = 0 if it.get("coming_soon") else 1
+        has_cov = 1 if it.get("cover") else 0
+        return (-is_dead, is_mb, not_cs, has_dpath, has_cov)
+
+    raw_pool = sorted(
+        [it for it in (results + cm_results) if not _is_music_junk(it) and not is_adult_content(it)],
+        key=_item_health_score,
+        reverse=True,
+    )
+    groups: List[Dict[str, Any]] = []
+    seen_sids_merge = set()
+    for item in raw_pool:
+        sid_s = str(item.get("subject_id") or "")
+        if not sid_s or sid_s in seen_sids_merge:
             continue
+        seen_sids_merge.add(sid_s)
         bn = _base_norm(item.get("title"))
-        key = (bn, item.get("type") or "", str(item.get("subject_id") or ""))
-        if key in seen_titles:
-            continue
-        seen_titles.add(key)
-        merged.append(item)
+        i_type = item.get("type") or ""
+        i_seq = _extract_sequel_token(item.get("title") or "")
+        i_lang = _audio_label_from_title(item.get("title") or "") or ""
+        i_year = str(item.get("release_date") or "")[:4]
+
+        matched_group = None
+        for g in groups:
+            prim = g["primary"]
+            if (prim.get("type") or "") != i_type:
+                continue
+            if _base_norm(prim.get("title")) != bn:
+                continue
+            if _extract_sequel_token(prim.get("title") or "") != i_seq:
+                continue
+            if (_audio_label_from_title(prim.get("title") or "") or "") != i_lang:
+                continue
+            p_year = str(prim.get("release_date") or "")[:4]
+            if i_year.isdigit() and p_year.isdigit() and abs(int(i_year) - int(p_year)) > 2:
+                continue
+            matched_group = g
+            break
+
+        if matched_group is None:
+            groups.append({"primary": dict(item), "alts": []})
+        else:
+            prim = matched_group["primary"]
+            matched_group["alts"].append(item)
+            if not prim.get("cover") and item.get("cover"):
+                prim["cover"] = item["cover"]
+            if not prim.get("imdb_id") and item.get("imdb_id"):
+                prim["imdb_id"] = item["imdb_id"]
+            if not prim.get("detail_path") and item.get("detail_path"):
+                prim["detail_path"] = item["detail_path"]
+
+    merged: List[Dict[str, Any]] = []
+    for g in groups:
+        prim = g["primary"]
+        p_sid = str(prim.get("subject_id") or "")
+        alt_sids = [str(a.get("subject_id")) for a in g["alts"] if a.get("subject_id")]
+        # If primary was previously recorded as dead and points to a working sibling, promote that sibling
+        learned = app_cache.get(f"preferred_sibling:{p_sid}")
+        if learned and learned in alt_sids:
+            promoted = next((dict(a) for a in g["alts"] if str(a.get("subject_id")) == str(learned)), None)
+            if promoted:
+                if not promoted.get("cover") and prim.get("cover"):
+                    promoted["cover"] = prim["cover"]
+                if not promoted.get("imdb_id") and prim.get("imdb_id"):
+                    promoted["imdb_id"] = prim["imdb_id"]
+                alt_sids = [s for s in ([p_sid] + alt_sids) if s != str(learned)]
+                prim = promoted
+                p_sid = str(learned)
+        if alt_sids:
+            app_cache.set(f"sibling_ids:{p_sid}", alt_sids, ttl=86400)
+            for asid in alt_sids:
+                app_cache.set(f"sibling_ids:{asid}", [p_sid] + [x for x in alt_sids if x != asid], ttl=86400)
+        merged.append(prim)
 
     alpha_words = [w for w in re.sub(r'[^a-z ]', ' ', q_clean).split() if len(w) >= 2]
     digit_words = [w for w in re.sub(r'[^0-9 ]', ' ', q_clean).split() if w]
@@ -4627,8 +4698,8 @@ async def get_streams(request: Request, subject_id: str, response: Response, se:
                         app_cache.set(f"resolved_dub:{subject_id}", resolved_subject_id, ttl=3600)
                         break
 
-        # If current subject (tt* OR a broken/empty MovieBox entry like a misspelled duplicate) has 0 direct streams,
-        # auto-switch to a working sibling MovieBox subject with matching/fuzzy title before falling back to Tier-2.
+        # If current subject (tt* OR a broken/empty MovieBox entry like a misspelled/dead duplicate) has 0 direct streams,
+        # auto-switch to a working sibling MovieBox subject (first checking learned preferred_sibling + stored sibling_ids).
         if len(streams) == 0 and title and (not is_coming_soon or subject_id.startswith("tt")) and not strict_mode:
             try:
                 import difflib as _dl
@@ -4636,14 +4707,30 @@ async def get_streams(request: Request, subject_id: str, response: Response, se:
                 q_seq_tok = _extract_sequel_token(clean_q_title)
                 pre_sid = details.get("matched_subject_id") if details else None
                 pre_dpath = details.get("detail_path") if details else None
-                if pre_sid and str(pre_sid) != str(subject_id) and not str(pre_sid).startswith("tt"):
-                    resolved_subject_id = str(pre_sid)
-                    if pre_dpath and not detail_path:
-                        detail_path = pre_dpath
+
+                # 1. Fast failover via learned preferred_sibling & stored sibling_ids from search
+                fast_cands: List[str] = []
+                learned_sib = app_cache.get(f"preferred_sibling:{subject_id}")
+                if learned_sib and str(learned_sib) != str(subject_id):
+                    fast_cands.append(str(learned_sib))
+                for s_id in (app_cache.get(f"sibling_ids:{subject_id}") or []):
+                    if s_id and str(s_id) != str(subject_id) and str(s_id) not in fast_cands:
+                        fast_cands.append(str(s_id))
+                if pre_sid and str(pre_sid) != str(subject_id) and str(pre_sid) not in fast_cands:
+                    fast_cands.append(str(pre_sid))
+
+                for cand_sid in fast_cands[:3]:
+                    if str(cand_sid).startswith("tt"):
+                        continue
+                    c_dpath = (pre_dpath if str(cand_sid) == str(pre_sid) else None) or app_cache.get(f"detail_path:{cand_sid}")
+                    if not resolved_subject_id or str(resolved_subject_id).startswith("tt"):
+                        resolved_subject_id = str(cand_sid)
+                        if c_dpath and not detail_path:
+                            detail_path = c_dpath
                     h_streams = await asyncio.wait_for(
                         loop.run_in_executor(
                             _bg_executor,
-                            lambda sid_val=str(pre_sid), dpath_val=pre_dpath: engine.get_streams(
+                            lambda sid_val=str(cand_sid), dpath_val=c_dpath: engine.get_streams(
                                 sid_val, season=local_se, episode=local_ep, detail_path=dpath_val, client_ip=client_ip
                             )
                         ),
@@ -4651,7 +4738,12 @@ async def get_streams(request: Request, subject_id: str, response: Response, se:
                     )
                     if h_streams:
                         streams = h_streams
-                        resolved_subject_id = str(pre_sid)
+                        resolved_subject_id = str(cand_sid)
+                        if c_dpath:
+                            detail_path = c_dpath
+                        app_cache.set(f"preferred_sibling:{subject_id}", str(cand_sid), ttl=86400)
+                        break
+
                 if not streams:
                     mb_hits = await asyncio.wait_for(
                         loop.run_in_executor(
@@ -4663,7 +4755,7 @@ async def get_streams(request: Request, subject_id: str, response: Response, se:
                     for h in (mb_hits or [])[:5]:
                         h_sid = str(h.get("subject_id") or "")
                         h_title = h.get("title") or ""
-                        if not h_sid or h_sid.startswith("tt") or h_sid == str(subject_id):
+                        if not h_sid or h_sid.startswith("tt") or h_sid == str(subject_id) or h_sid in fast_cands:
                             continue
                         h_norm = _normalize_search_text(h_title)
                         if q_seq_tok and _extract_sequel_token(h_norm) != q_seq_tok:
@@ -4700,6 +4792,7 @@ async def get_streams(request: Request, subject_id: str, response: Response, se:
                             resolved_subject_id = h_sid
                             if h.get("detail_path"):
                                 detail_path = h.get("detail_path")
+                            app_cache.set(f"preferred_sibling:{subject_id}", h_sid, ttl=86400)
                             break
             except Exception:
                 pass
