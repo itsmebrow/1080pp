@@ -1729,17 +1729,19 @@ function setCinemaVideoSource(src, stream, titleText) {
         try {
             hlsInstance = new Hls(isLiveStream ? {
                 enableWorker: true,
-                lowLatencyMode: true,
+                lowLatencyMode: false,
                 startFragPrefetch: true,
-                backBufferLength: 12,
-                maxBufferLength: 6,
-                maxMaxBufferLength: 18,
-                maxBufferSize: 20 * 1000 * 1000,
+                backBufferLength: 20,
+                maxBufferLength: 15,
+                maxMaxBufferLength: 30,
+                maxBufferSize: 30 * 1000 * 1000,
                 maxBufferHole: 0.5,
-                liveSyncDurationCount: 1,
-                liveMaxLatencyDurationCount: 4,
-                manifestLoadingTimeOut: 15000,
-                levelLoadingTimeOut: 15000,
+                nudgeOffset: 0.3,
+                nudgeMaxRetry: 5,
+                liveSyncDurationCount: 3,
+                liveMaxLatencyDurationCount: 8,
+                manifestLoadingTimeOut: 20000,
+                levelLoadingTimeOut: 20000,
                 fragLoadingTimeOut: 35000,
                 fragLoadingMaxRetry: 3,
             } : {
@@ -2094,7 +2096,11 @@ function initPlyr() {
             if (currentSelectedServer === 'direct') startStreamWatchdog(60000);
         }
     });
-    video.addEventListener('seeking', () => showBuffering('Seeking...'));
+    video.addEventListener('seeking', () => {
+        if (Math.abs((video.currentTime || 0) - (_lastObservedTime || 0)) > 1.5) {
+            showBuffering('Seeking...');
+        }
+    });
     video.addEventListener('playing', () => { hideBuffering(); clearStartupWatchdog(); clearStreamWatchdog(); });
     video.addEventListener('canplay', () => { hideBuffering(); clearStartupWatchdog(); });
     video.addEventListener('canplaythrough', () => { hideBuffering(); clearStartupWatchdog(); });
@@ -2113,7 +2119,12 @@ function initPlyr() {
             showBuffering('Buffering 1080p Stream...');
         }
     });
-    plyrInstance.on('seeking', () => showBuffering('Seeking...'));
+    plyrInstance.on('seeking', () => {
+        const vid = getCinemaVideoElement();
+        if (vid && Math.abs((vid.currentTime || 0) - (_lastObservedTime || 0)) > 1.5) {
+            showBuffering('Seeking...');
+        }
+    });
 
     plyrInstance.on('timeupdate', () => {
         hideBuffering();
@@ -2183,6 +2194,9 @@ function initPlyr() {
     };
 
     video.addEventListener('error', () => {
+        if (hlsInstance || (currentPlayingSubjectId && String(currentPlayingSubjectId).startsWith('sport_'))) {
+            return;
+        }
         if (currentSelectedServer === 'direct' && currentPlayingStream) {
             const proxyUrl = getProxyStreamUrl(currentPlayingStream);
             if (video.src !== proxyUrl) {
@@ -2911,7 +2925,7 @@ async function tryDirectThenProxy(stream, titleText, seekToTime = 0) {
             let _proxyPlaybackStarted = false;
             const _proxyPlayTimer = setTimeout(() => {
                 if (!_proxyPlaybackStarted && currentPlayingStream === stream) {
-                    if (video && (video.readyState >= 2 || (video.buffered && video.buffered.length > 0))) {
+                    if (video && (video.readyState >= 1 || (video.buffered && video.buffered.length > 0))) {
                         console.log('[MovieVerse] Video preloaded — hiding spinner and starting');
                         hideBuffering();
                         ensurePlaybackStarted(seekToTime);
@@ -4312,6 +4326,7 @@ function setupPlaybackWatchdog(video) {
 
     video.addEventListener('error', () => {
         if (!video.error || video.error.code === 1) return;
+        if (hlsInstance || (currentPlayingSubjectId && String(currentPlayingSubjectId).startsWith('sport_'))) return;
         console.warn('[MovieVerse] Video stream error:', video.error.code);
         if (currentSelectedServer === 'direct' && currentPlayingStream) {
             showBuffering('Reconnecting S1 Direct stream…');

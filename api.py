@@ -4055,12 +4055,11 @@ async def _proxy_sports_upstream(request: Request, target_url: str):
     if request.headers.get("user-agent"):
         fwd_headers["User-Agent"] = request.headers["user-agent"]
 
-    client = httpx.AsyncClient(timeout=httpx.Timeout(connect=8.0, read=25.0, write=10.0, pool=5.0), follow_redirects=True)
+    client = get_stream_proxy_client()
     try:
         req = client.build_request("GET", target_url, headers=fwd_headers)
         upstream = await client.send(req, stream=True)
     except Exception as exc:
-        await client.aclose()
         raise HTTPException(status_code=502, detail=f"Live sports stream unavailable: {exc}")
 
     ctype = (upstream.headers.get("content-type") or "").lower()
@@ -4070,16 +4069,15 @@ async def _proxy_sports_upstream(request: Request, target_url: str):
             body_bytes = await upstream.aread()
         finally:
             await upstream.aclose()
-            await client.aclose()
         rewritten = _rewrite_sports_m3u8(body_bytes.decode("utf-8", errors="replace"))
         return Response(
             content=rewritten,
             status_code=200,
             media_type="application/vnd.apple.mpegurl",
-            headers={"Cache-Control": "no-store", "Access-Control-Allow-Origin": "*"},
+            headers={"Cache-Control": "no-store", "Access-Control-Allow-Origin": "*", "X-Accel-Buffering": "no"},
         )
 
-    resp_headers = {"Cache-Control": "no-store", "Access-Control-Allow-Origin": "*"}
+    resp_headers = {"Cache-Control": "no-store", "Access-Control-Allow-Origin": "*", "X-Accel-Buffering": "no"}
     for h in ("content-range", "accept-ranges", "content-length"):
         if upstream.headers.get(h):
             resp_headers[h.title()] = upstream.headers[h]
@@ -4087,11 +4085,10 @@ async def _proxy_sports_upstream(request: Request, target_url: str):
 
     async def _iter():
         try:
-            async for chunk in upstream.aiter_bytes(chunk_size=64 * 1024):
+            async for chunk in upstream.aiter_bytes(chunk_size=128 * 1024):
                 yield chunk
         finally:
             await upstream.aclose()
-            await client.aclose()
 
     return StreamingResponse(_iter(), status_code=upstream.status_code, media_type=media_type, headers=resp_headers)
 
