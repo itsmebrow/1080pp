@@ -1,7 +1,10 @@
 package com.cinematv.app.ui.screens
 
+import android.graphics.Bitmap
 import android.graphics.Color as AndroidColor
+import android.media.MediaMetadataRetriever
 import android.net.Uri
+import android.util.LruCache
 import android.util.TypedValue
 import android.view.KeyEvent
 import androidx.activity.compose.BackHandler
@@ -10,6 +13,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.focusable
@@ -36,6 +40,8 @@ import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Replay10
+import androidx.compose.material.icons.rounded.SkipNext
+import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -54,6 +60,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
@@ -92,7 +99,9 @@ import com.cinematv.app.ui.components.CinemaLoadingView
 import com.cinematv.app.ui.components.TvSmartlinkAdView
 import com.cinematv.app.ui.theme.CinemaColors
 import com.cinematv.app.ui.viewmodel.PlayerViewModel
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import java.util.Locale
 import java.util.concurrent.TimeUnit
@@ -127,6 +136,12 @@ fun PlayerScreen(
     var showNextEpisodeOverlay by remember { mutableStateOf(false) }
     var nextEpSecondsLeft by remember { mutableIntStateOf(8) }
     val nextEpPlayFocus = remember { FocusRequester() }
+    var showRatingOverlay by remember(subjectId, season, episode) { mutableStateOf(false) }
+    var ratingOverlayShownOnce by remember(subjectId, season, episode) { mutableStateOf(false) }
+    var seekPreviewBitmap by remember { mutableStateOf<Bitmap?>(null) }
+    val seekFrameCache = remember(subjectId, season, episode) {
+        object : LruCache<Long, Bitmap>(24) {}
+    }
     var pendingRestoreMs by remember(subjectId, season, episode) { mutableLongStateOf(resumePositionMs) }
     var seekPreviewActive by remember { mutableStateOf(false) }
     var seekPreviewTargetMs by remember { mutableLongStateOf(0L) }
@@ -335,6 +350,58 @@ fun PlayerScreen(
 
     val activeStream = state.activeStream
     val activeSub = state.activeSubtitle
+
+    LaunchedEffect(state.loading, activeStream?.url, state.contentRating, state.contentReasons) {
+        if (!state.loading && activeStream != null && !ratingOverlayShownOnce) {
+            val hasRating = !state.contentRating.isNullOrBlank() || state.contentReasons.isNotEmpty()
+            if (hasRating) {
+                ratingOverlayShownOnce = true
+                showRatingOverlay = true
+                delay(6500L)
+                showRatingOverlay = false
+            }
+        }
+    }
+
+    val seekSourceUrl = remember(activeStream?.url, state.useProxy) {
+        val raw = activeStream?.url.orEmpty()
+        if (raw.isBlank()) "" else if (state.useProxy) CinemaApiService.buildProxyStreamUrl(raw) else raw
+    }
+
+    LaunchedEffect(seekPreviewActive, seekPreviewTargetMs, seekSourceUrl) {
+        if (!seekPreviewActive || seekSourceUrl.isBlank()) return@LaunchedEffect
+        val bucket = seekPreviewTargetMs / 3000L
+        val cached = seekFrameCache.get(bucket)
+        if (cached != null && !cached.isRecycled) {
+            seekPreviewBitmap = cached
+            return@LaunchedEffect
+        }
+        delay(140L)
+        val bmp = withContext(Dispatchers.IO) {
+            val retriever = MediaMetadataRetriever()
+            try {
+                val hdrs = mapOf(
+                    "Referer" to "https://movie-box.co/",
+                    "User-Agent" to "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
+                )
+                retriever.setDataSource(seekSourceUrl, hdrs)
+                val frame = retriever.getFrameAtTime(seekPreviewTargetMs * 1000L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                if (frame != null) {
+                    Bitmap.createScaledBitmap(frame, 320, 180, true).also {
+                        if (it !== frame) frame.recycle()
+                    }
+                } else null
+            } catch (_: Throwable) {
+                null
+            } finally {
+                runCatching { retriever.release() }
+            }
+        }
+        if (bmp != null) {
+            seekFrameCache.put(bucket, bmp)
+            seekPreviewBitmap = bmp
+        }
+    }
 
     LaunchedEffect(activeStream?.url, state.useProxy) {
         if (activeStream == null) return@LaunchedEffect
@@ -823,11 +890,28 @@ fun PlayerScreen(
                             Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back")
                         }
                         Column {
-                            Text(
-                                text = state.title.ifBlank { title },
-                                style = MaterialTheme.typography.headlineMedium,
-                                color = CinemaColors.TextPrimary,
-                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Text(
+                                    text = state.title.ifBlank { title },
+                                    style = MaterialTheme.typography.headlineMedium,
+                                    color = CinemaColors.TextPrimary,
+                                )
+                                if (!state.contentRating.isNullOrBlank()) {
+                                    Text(
+                                        text = state.contentRating!!,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = Color.White,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(6.dp))
+                                            .background(Color(0xFFDC2626))
+                                            .padding(horizontal = 8.dp, vertical = 2.dp),
+                                    )
+                                }
+                            }
                             if (type.equals("series", ignoreCase = true) || season > 0) {
                                 Text(
                                     text = "Season $season • Episode $episode",
@@ -985,6 +1069,24 @@ fun PlayerScreen(
                         horizontalArrangement = Arrangement.Center,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
+                        val prevEp = state.previousEpisode
+                        if (prevEp != null) {
+                            IconButton(
+                                onClick = {
+                                    onPlayNextEpisode(prevEp.season, prevEp.episode)
+                                },
+                                colors = IconButtonDefaults.colors(
+                                    containerColor = CinemaColors.GlassSurface,
+                                    contentColor = CinemaColors.TextPrimary,
+                                    focusedContainerColor = CinemaColors.ElectricCyan,
+                                    focusedContentColor = CinemaColors.ObsidianBg,
+                                ),
+                            ) {
+                                Icon(Icons.Rounded.SkipPrevious, contentDescription = "Previous Episode")
+                            }
+                            Spacer(modifier = Modifier.width(16.dp))
+                        }
+
                         IconButton(
                             onClick = {
                                 triggerSeekStep(-1, 0)
@@ -1039,6 +1141,24 @@ fun PlayerScreen(
                         ) {
                             Icon(Icons.Rounded.Forward10, contentDescription = "Forward 10 seconds")
                         }
+
+                        val nextEpBtn = state.nextEpisode
+                        if (nextEpBtn != null) {
+                            Spacer(modifier = Modifier.width(16.dp))
+                            IconButton(
+                                onClick = {
+                                    onPlayNextEpisode(nextEpBtn.season, nextEpBtn.episode)
+                                },
+                                colors = IconButtonDefaults.colors(
+                                    containerColor = CinemaColors.GlassSurface,
+                                    contentColor = CinemaColors.TextPrimary,
+                                    focusedContainerColor = CinemaColors.ElectricCyan,
+                                    focusedContentColor = CinemaColors.ObsidianBg,
+                                ),
+                            ) {
+                                Icon(Icons.Rounded.SkipNext, contentDescription = "Next Episode")
+                            }
+                        }
                     }
                 }
             }
@@ -1064,7 +1184,15 @@ fun PlayerScreen(
                         .clip(RoundedCornerShape(10.dp))
                         .background(Color.Black),
                 ) {
-                    if (posterUrl.isNotBlank()) {
+                    val liveBmp = seekPreviewBitmap
+                    if (liveBmp != null && !liveBmp.isRecycled) {
+                        Image(
+                            bitmap = liveBmp.asImageBitmap(),
+                            contentDescription = null,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    } else if (posterUrl.isNotBlank()) {
                         AsyncImage(
                             model = posterUrl,
                             contentDescription = null,
@@ -1113,6 +1241,51 @@ fun PlayerScreen(
                             .fillMaxWidth(previewFraction)
                             .background(CinemaColors.ElectricCyan),
                     )
+                }
+            }
+        }
+
+        AnimatedVisibility(
+            visible = showRatingOverlay && (!state.contentRating.isNullOrBlank() || state.contentReasons.isNotEmpty()),
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier
+                .align(Alignment.TopStart)
+                .padding(top = 84.dp, start = 28.dp),
+        ) {
+            Row(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(CinemaColors.DeepSurface.copy(alpha = 0.92f))
+                    .border(1.5.dp, Color(0xFFDC2626).copy(alpha = 0.85f), RoundedCornerShape(12.dp))
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Text(
+                    text = state.contentRating ?: "18+",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = Color.White,
+                    fontWeight = FontWeight.ExtraBold,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(Color(0xFFDC2626))
+                        .padding(horizontal = 10.dp, vertical = 4.dp),
+                )
+                Column {
+                    Text(
+                        text = "Content Advisory",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = CinemaColors.GoldAccent,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    if (state.contentReasons.isNotEmpty()) {
+                        Text(
+                            text = "Rated for: ${state.contentReasons.joinToString(" • ")}",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = CinemaColors.TextPrimary,
+                        )
+                    }
                 }
             }
         }

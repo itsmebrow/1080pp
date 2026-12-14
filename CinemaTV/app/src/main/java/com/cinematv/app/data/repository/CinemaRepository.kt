@@ -45,17 +45,66 @@ class CinemaRepository(
         }
     }
 
-    suspend fun getNextEpisode(subjectId: String, currentSeason: Int, currentEpisode: Int): EpisodeInfo? {
+    data class PlayerMetadata(
+        val nextEpisode: EpisodeInfo? = null,
+        val previousEpisode: EpisodeInfo? = null,
+        val contentRating: String? = null,
+        val contentReasons: List<String> = emptyList(),
+    )
+
+    suspend fun getPlayerMetadata(subjectId: String, currentSeason: Int, currentEpisode: Int): PlayerMetadata {
         return runCatching {
             val (det, _) = getDetail(subjectId)
             val seasons = det.seasons
-            if (seasons.isEmpty()) return null
-            val curSeasonObj = seasons.firstOrNull { it.season == currentSeason }
-            val nextInSame = curSeasonObj?.episodes?.firstOrNull { it.episode == currentEpisode + 1 }
-            if (nextInSame != null) return nextInSame
-            val nextSeasonObj = seasons.firstOrNull { it.season > currentSeason && it.episodes.isNotEmpty() }
-            nextSeasonObj?.episodes?.firstOrNull()
-        }.getOrNull()
+            var nextEp: EpisodeInfo? = null
+            var prevEp: EpisodeInfo? = null
+
+            if (seasons.isNotEmpty() && currentSeason > 0 && currentEpisode > 0) {
+                val curSeasonObj = seasons.firstOrNull { it.season == currentSeason }
+                nextEp = curSeasonObj?.episodes?.firstOrNull { it.episode == currentEpisode + 1 }
+                    ?: seasons.firstOrNull { it.season > currentSeason && it.episodes.isNotEmpty() }?.episodes?.firstOrNull()
+
+                prevEp = curSeasonObj?.episodes?.firstOrNull { it.episode == currentEpisode - 1 }
+                    ?: seasons.lastOrNull { it.season < currentSeason && it.episodes.isNotEmpty() }?.episodes?.lastOrNull()
+            }
+
+            val rawRating = det.contentRating?.trim().orEmpty()
+            val normRating = when {
+                rawRating.equals("TV-MA", true) || rawRating.equals("R", true) ||
+                    rawRating.equals("NC-17", true) || rawRating.contains("18") -> "18+ (${rawRating.ifBlank { "Mature" }})"
+                rawRating.isNotBlank() -> rawRating
+                else -> null
+            }
+
+            val blob = "${det.contentRating.orEmpty()} ${det.genre} ${det.description}".lowercase()
+            val reasons = mutableListOf<String>()
+            if (listOf("violence", "blood", "gore", "action", "war", "crime", "kill", "murder", "brutal").any { blob.contains(it) }) {
+                reasons += "Violence"
+            }
+            if (listOf("language", "profanity", "explicit").any { blob.contains(it) }) {
+                reasons += "Strong Language"
+            }
+            if (listOf("nudity", "sex", "erotic", "romance", "intimate").any { blob.contains(it) }) {
+                reasons += "Mature / Sexual Content"
+            }
+            if (listOf("horror", "thriller", "terror", "scary", "disturbing", "drug", "substance").any { blob.contains(it) }) {
+                reasons += "Intense / Disturbing Scenes"
+            }
+            if (reasons.isEmpty() && normRating != null && normRating.startsWith("18+")) {
+                reasons += listOf("Violence", "Strong Language", "Mature Themes")
+            }
+
+            PlayerMetadata(
+                nextEpisode = nextEp,
+                previousEpisode = prevEp,
+                contentRating = normRating,
+                contentReasons = reasons.distinct().take(3),
+            )
+        }.getOrDefault(PlayerMetadata())
+    }
+
+    suspend fun getNextEpisode(subjectId: String, currentSeason: Int, currentEpisode: Int): EpisodeInfo? {
+        return getPlayerMetadata(subjectId, currentSeason, currentEpisode).nextEpisode
     }
 
     private suspend fun fetchFeed(forceRefresh: Boolean = false): FeedResponseDto = feedMutex.withLock {

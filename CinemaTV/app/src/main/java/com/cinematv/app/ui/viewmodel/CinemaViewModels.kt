@@ -247,6 +247,9 @@ data class PlayerUiState(
     val useProxy: Boolean = false,
     val resolvedLanguage: String? = null,
     val nextEpisode: EpisodeInfo? = null,
+    val previousEpisode: EpisodeInfo? = null,
+    val contentRating: String? = null,
+    val contentReasons: List<String> = emptyList(),
     val detailPath: String? = null
 )
 
@@ -300,13 +303,19 @@ class PlayerViewModel(private val repository: CinemaRepository) : ViewModel() {
                     useProxy = !best.url.contains("/api/torrent/stream/"),
                     resolvedLanguage = bundle.resolvedLanguage
                 )
-                if (type.equals("series", ignoreCase = true) || type.equals("tv series", ignoreCase = true) || season > 0) {
-                    viewModelScope.launch {
-                        val nextEp = repository.getNextEpisode(subjectId, season.coerceAtLeast(1), episode.coerceAtLeast(1))
-                        if (nextEp != null) {
-                            _uiState.value = _uiState.value.copy(nextEpisode = nextEp)
-                        }
-                    }
+                viewModelScope.launch {
+                    val isSeries = type.equals("series", ignoreCase = true) || type.equals("tv series", ignoreCase = true) || season > 0
+                    val meta = repository.getPlayerMetadata(
+                        subjectId,
+                        if (isSeries) season.coerceAtLeast(1) else 0,
+                        if (isSeries) episode.coerceAtLeast(1) else 0,
+                    )
+                    _uiState.value = _uiState.value.copy(
+                        nextEpisode = meta.nextEpisode,
+                        previousEpisode = meta.previousEpisode,
+                        contentRating = meta.contentRating,
+                        contentReasons = meta.contentReasons,
+                    )
                 }
             } catch (e: Exception) {
                 _uiState.value = _uiState.value.copy(
