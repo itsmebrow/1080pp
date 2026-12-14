@@ -65,12 +65,12 @@ export async function getAdConfig(): Promise<RemoteAdConfig> {
     enabled: true,
     admob: {
       enabled: true,
-      test_mode: true,
-      app_id: 'ca-app-pub-3940256099942544~3347511713',
-      banner_browse_unit_id: 'ca-app-pub-3940256099942544/6300978111',
-      banner_detail_unit_id: 'ca-app-pub-3940256099942544/6300978111',
-      interstitial_transition_unit_id: 'ca-app-pub-3940256099942544/1033173712',
-      rewarded_unlock_unit_id: 'ca-app-pub-3940256099942544/5224354917',
+      test_mode: false,
+      app_id: 'ca-app-pub-4732615026257391~9285080492',
+      banner_browse_unit_id: 'ca-app-pub-4732615026257391/6016432672',
+      banner_detail_unit_id: 'ca-app-pub-4732615026257391/5238024272',
+      interstitial_transition_unit_id: 'ca-app-pub-4732615026257391/4771120419',
+      rewarded_unlock_unit_id: 'ca-app-pub-4732615026257391/5071016666',
       policy: {
         cold_start_grace_seconds: 5,
         interstitial_min_gap_seconds: 180,

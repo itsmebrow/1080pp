@@ -238,12 +238,12 @@ data class AdmobPolicyDto(
 
 data class AdmobConfigDto(
     val enabled: Boolean = true,
-    @SerializedName("test_mode") val testMode: Boolean = true,
-    @SerializedName("app_id") val appId: String = "ca-app-pub-3940256099942544~3347511713",
-    @SerializedName("banner_browse_unit_id") val bannerBrowseUnitId: String = "ca-app-pub-3940256099942544/6300978111",
-    @SerializedName("banner_detail_unit_id") val bannerDetailUnitId: String = "ca-app-pub-3940256099942544/6300978111",
-    @SerializedName("interstitial_transition_unit_id") val interstitialTransitionUnitId: String = "ca-app-pub-3940256099942544/1033173712",
-    @SerializedName("rewarded_unlock_unit_id") val rewardedUnlockUnitId: String = "ca-app-pub-3940256099942544/5224354917",
+    @SerializedName("test_mode") val testMode: Boolean = false,
+    @SerializedName("app_id") val appId: String = "ca-app-pub-4732615026257391~9285080492",
+    @SerializedName("banner_browse_unit_id") val bannerBrowseUnitId: String = "ca-app-pub-4732615026257391/6016432672",
+    @SerializedName("banner_detail_unit_id") val bannerDetailUnitId: String = "ca-app-pub-4732615026257391/5238024272",
+    @SerializedName("interstitial_transition_unit_id") val interstitialTransitionUnitId: String = "ca-app-pub-4732615026257391/4771120419",
+    @SerializedName("rewarded_unlock_unit_id") val rewardedUnlockUnitId: String = "ca-app-pub-4732615026257391/5071016666",
     @SerializedName("test_device_ids") val testDeviceIds: List<String> = emptyList(),
     val policy: AdmobPolicyDto = AdmobPolicyDto()
 )
