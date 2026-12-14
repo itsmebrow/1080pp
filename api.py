@@ -2754,50 +2754,48 @@ class MovieBoxEngine:
                     "type": s.get("type") or classify_content_type(stype, raw_t)
                 })
 
-        def _fetch_regional_queries(queries: List[str], limit: int = 16) -> List[Dict[str, Any]]:
+        def _fetch_regional_h5(queries: List[str], limit: int = 14) -> List[Dict[str, Any]]:
             collected: List[Dict[str, Any]] = []
             seen_q: set = set()
-            for q in queries:
+            def _one(q: str):
                 try:
-                    items = self.search(q, page=1, per_page=5)
+                    return q, self.search_h5(q, page=1, per_page=4)
                 except Exception:
-                    items = []
-                q_tok = q.lower().split()[0]
-                for raw_s in items or []:
-                    if not isinstance(raw_s, dict):
-                        continue
-                    stype = raw_s.get("subject_type") if raw_s.get("subject_type") is not None else raw_s.get("subjectType")
-                    if str(stype) != "2":
-                        continue
-                    title_low = (raw_s.get("title") or "").lower()
-                    if q_tok and q_tok not in title_low:
-                        continue
-                    sid = str(raw_s.get("subject_id") or raw_s.get("subjectId") or "")
-                    if sid and sid not in seen_q:
-                        seen_q.add(sid)
-                        collected.append(raw_s)
-                        if len(collected) >= limit:
-                            return collected
+                    return q, []
+            with ThreadPoolExecutor(max_workers=6) as q_pool:
+                for q, items in q_pool.map(_one, queries):
+                    q_tok = q.lower().split()[0]
+                    for raw_s in items or []:
+                        s = raw_s.get("subject", raw_s) if isinstance(raw_s, dict) else None
+                        if not isinstance(s, dict):
+                            continue
+                        if str(s.get("subjectType")) != "2":
+                            continue
+                        title_low = (s.get("title") or "").lower()
+                        if q_tok and q_tok not in title_low:
+                            continue
+                        sid = str(s.get("subjectId") or "")
+                        if sid and sid not in seen_q:
+                            seen_q.add(sid)
+                            collected.append(s)
+                            if len(collected) >= limit:
+                                return collected
             return collected
 
-        reg_cached = app_cache.get("feed:regional_shelves_v2")
+        reg_cached = app_cache.get("feed:regional_shelves_v3")
         if isinstance(reg_cached, dict):
             _append_regional("pakistani_dramas", reg_cached.get("pakistani_dramas") or [], 2)
             _append_regional("indian_dramas", reg_cached.get("indian_dramas") or [], 2)
             _append_regional("kdrama", reg_cached.get("kdrama") or [], 2)
         else:
-            with ThreadPoolExecutor(max_workers=3) as reg_pool:
-                fut_pk_q = reg_pool.submit(_fetch_regional_queries, ["Kabhi Main Kabhi Tum", "Tere Bin", "Parizaad", "Humsafar", "Ishq Murshid", "Mere Paas Tum Ho", "Zindagi Gulzar Hai", "Jaan Nisar", "Suno Chanda", "Ehd-e-Wafa"], 16)
-                fut_in_q = reg_pool.submit(_fetch_regional_queries, ["Mirzapur", "The Family Man", "Farzi", "Sacred Games", "Heeramandi", "Gullak", "Kota Factory", "Scam 1992", "Asur", "Paatal Lok"], 16)
-                fut_kr_q = reg_pool.submit(_fetch_regional_queries, ["Squid Game", "Queen of Tears", "Crash Landing on You", "Vincenzo", "My Demon", "All of Us Are Dead", "Goblin", "Alchemy of Souls", "Business Proposal"], 16)
-                pk_res = fut_pk_q.result()
-                in_res = fut_in_q.result()
-                kr_res = fut_kr_q.result()
+            pk_res = _fetch_regional_h5(["Kabhi Main Kabhi Tum", "Tere Bin", "Parizaad", "Humsafar", "Ishq Murshid", "Mere Paas Tum Ho", "Zindagi Gulzar Hai", "Jaan Nisar"], 14)
+            in_res = _fetch_regional_h5(["Mirzapur", "The Family Man", "Farzi", "Sacred Games", "Heeramandi", "Gullak", "Kota Factory", "Scam 1992"], 14)
+            kr_res = _fetch_regional_h5(["Squid Game", "Queen of Tears", "Crash Landing on You", "Vincenzo", "My Demon", "All of Us Are Dead", "Goblin"], 14)
             _append_regional("pakistani_dramas", pk_res, 2)
             _append_regional("indian_dramas", in_res, 2)
             _append_regional("kdrama", kr_res, 2)
             if pk_res or in_res or kr_res:
-                app_cache.set("feed:regional_shelves_v2", {
+                app_cache.set("feed:regional_shelves_v3", {
                     "pakistani_dramas": pk_res,
                     "indian_dramas": in_res,
                     "kdrama": kr_res,
@@ -5490,7 +5488,7 @@ def get_home_curated(request: Request, response: Response, country: Optional[str
     if fresh is not None:
         return {**fresh, "geo": profile}
     stale = app_cache.get("feed:home_curated:stale")
-    if stale is not None:
+    if stale is not None and stale.get("pakistani_dramas") and stale.get("indian_dramas"):
         # Serve stale immediately (<5ms) and refresh in background
         if not app_cache.get("feed:home_curated:refreshing"):
             app_cache.set("feed:home_curated:refreshing", True, ttl=60)
