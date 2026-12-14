@@ -459,23 +459,42 @@ let isHeroAutoplayPaused = false;
 let heroTouchStartX = 0;
 let heroTouchEndX = 0;
 
+let _geoRegionOverride = localStorage.getItem('mv_geo_region') || '';
+
+function setGeoRegionOverride(cc) {
+    _geoRegionOverride = (cc || '').trim().toUpperCase();
+    if (_geoRegionOverride) localStorage.setItem('mv_geo_region', _geoRegionOverride);
+    else localStorage.removeItem('mv_geo_region');
+    fetchDailyHeroSlides();
+    loadHomeFeed();
+}
+
+function _applyGeoRegionLabel(label) {
+    const h = document.getElementById('trendingGeoTitle');
+    if (h && label) {
+        h.textContent = label === 'Global' ? '🔥 Trending Now' : `🔥 Top in ${label}`;
+    }
+    const sel = document.getElementById('geoRegionSelect');
+    if (sel && sel.value !== _geoRegionOverride) {
+        sel.value = _geoRegionOverride;
+    }
+}
+
 async function fetchDailyHeroSlides() {
     try {
-        const res = await fetch('/api/hero-trending');
+        const qs = _geoRegionOverride ? `?country=${encodeURIComponent(_geoRegionOverride)}` : '';
+        const res = await fetch(`/api/hero-trending${qs}`);
         if (res.ok) {
             const data = await res.json();
+            if (data.region_label) _applyGeoRegionLabel(data.region_label);
             if (data.items && data.items.length >= 3) {
                 const seenSids = new Set();
                 const merged = [];
-                // Preserve curated HERO_SLIDES so featured Hindi & special titles (Sacrifice [Hindi], Masterplan [Hindi]) never disappear
-                for (const s of HERO_SLIDES) {
-                    const sid = String(s.subject_id || '');
-                    if (sid && !seenSids.has(sid)) {
-                        seenSids.add(sid);
-                        merged.push(s);
-                    }
-                }
-                for (const it of (data.items || [])) {
+                // Prioritize geo-targeted regional items first, then curated fallback slides
+                const ordered = (_geoRegionOverride || (data.region && data.region !== 'global'))
+                    ? [...(data.items || []), ...HERO_SLIDES]
+                    : [...HERO_SLIDES, ...(data.items || [])];
+                for (const it of ordered) {
                     const sid = String(it.subject_id || '');
                     if (sid && !seenSids.has(sid)) {
                         seenSids.add(sid);
@@ -666,6 +685,8 @@ async function loadHomeFeed() {
         { id: 'comedyRow', key: 'comedy', defaultType: 'Movie' },
         { id: 'horrorRow', key: 'horror', defaultType: 'Movie' },
         { id: 'bollywoodRow', key: 'bollywood', defaultType: 'Movie' },
+        { id: 'pakistaniDramasRow', key: 'pakistani_dramas', fallbackKey: 'asian_drama', defaultType: 'TV Series' },
+        { id: 'kdramaRow', key: 'kdrama', fallbackKey: 'asian_drama', defaultType: 'TV Series' },
         { id: 'southIndianRow', key: 'south_indian', defaultType: 'Movie' },
         { id: 'animeSeriesRow', key: 'anime_series', fallbackKey: 'anime', defaultType: 'TV Series' },
         { id: 'animeMoviesRow', key: 'anime_movies', fallbackKey: 'anime', defaultType: 'Movie' },
@@ -682,9 +703,14 @@ async function loadHomeFeed() {
     try {
         const bustOnce = !sessionStorage.getItem('home_feed_loaded');
         if (bustOnce) sessionStorage.setItem('home_feed_loaded', '1');
-        const feedUrl = bustOnce ? `/api/feed/home-curated?_bust=${Date.now()}` : '/api/feed/home-curated';
+        const qsParams = new URLSearchParams();
+        if (bustOnce) qsParams.set('_bust', String(Date.now()));
+        if (_geoRegionOverride) qsParams.set('country', _geoRegionOverride);
+        const qsStr = qsParams.toString();
+        const feedUrl = qsStr ? `/api/feed/home-curated?${qsStr}` : '/api/feed/home-curated';
         const res = await fetch(feedUrl);
         const feed = await res.json();
+        if (feed.geo && feed.geo.label) _applyGeoRegionLabel(feed.geo.label);
 
         shelfMap.forEach(s => {
             const el = document.getElementById(s.id);

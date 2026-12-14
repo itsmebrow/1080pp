@@ -281,8 +281,16 @@
                 <div class="section-header">
                     <div class="section-title-wrap">
                         <div class="section-dot dot-rose"></div>
-                        <h2>🔥 Trending Now</h2>
+                        <h2 id="trendingGeoTitle">🔥 Trending Now</h2>
                         <span class="shelf-count-badge" id="trendingCount">Top 20</span>
+                        <select id="geoRegionSelect" onchange="setGeoRegionOverride(this.value)" title="Region for Top Movies" style="background:rgba(255,255,255,0.06);border:1px solid rgba(255,255,255,0.12);color:#e2e8f0;font-size:12px;border-radius:999px;padding:3px 10px;cursor:pointer;outline:none;">
+                            <option value="">🌍 Auto Region</option>
+                            <option value="PK">🇵🇰 Pakistan</option>
+                            <option value="IN">🇮🇳 India</option>
+                            <option value="KR">🇰🇷 Korea / Asia</option>
+                            <option value="AE">🇦🇪 Middle East</option>
+                            <option value="US">🇺🇸 Global</option>
+                        </select>
                     </div>
                     <div class="shelf-controls">
                         <button class="shelf-scroll-btn prev" onclick="scrollShelf('trendingRow', -1)"
@@ -356,12 +364,12 @@
                 <div class="horizontal-scroll-row" id="hollywoodRow"></div>
             </div>
 
-            <!-- Shelf 5: Bollywood Hits -->
+            <!-- Shelf 5: Indian & Bollywood Hits -->
             <div class="shelf-row-wrapper">
                 <div class="section-header">
                     <div class="section-title-wrap">
                         <div class="section-dot dot-gold"></div>
-                        <h2>🌟 Bollywood Hits</h2>
+                        <h2>🇮🇳 Indian &amp; Bollywood Hits</h2>
                     </div>
                     <div class="shelf-controls">
                         <button class="btn-link" onclick="browseMoviesByCategory('bollywood')">View All →</button>
@@ -372,6 +380,40 @@
                     </div>
                 </div>
                 <div class="horizontal-scroll-row" id="bollywoodRow"></div>
+            </div>
+
+            <!-- Shelf 5b: Pakistani Dramas -->
+            <div class="shelf-row-wrapper">
+                <div class="section-header">
+                    <div class="section-title-wrap">
+                        <div class="section-dot dot-emerald"></div>
+                        <h2>🇵🇰 Pakistani Dramas</h2>
+                    </div>
+                    <div class="shelf-controls">
+                        <button class="shelf-scroll-btn prev" onclick="scrollShelf('pakistaniDramasRow', -1)"
+                            aria-label="Previous">‹</button>
+                        <button class="shelf-scroll-btn next" onclick="scrollShelf('pakistaniDramasRow', 1)"
+                            aria-label="Next">›</button>
+                    </div>
+                </div>
+                <div class="horizontal-scroll-row" id="pakistaniDramasRow"></div>
+            </div>
+
+            <!-- Shelf 5c: K-Dramas -->
+            <div class="shelf-row-wrapper">
+                <div class="section-header">
+                    <div class="section-title-wrap">
+                        <div class="section-dot dot-violet"></div>
+                        <h2>🇰🇷 K-Dramas (Korean)</h2>
+                    </div>
+                    <div class="shelf-controls">
+                        <button class="shelf-scroll-btn prev" onclick="scrollShelf('kdramaRow', -1)"
+                            aria-label="Previous">‹</button>
+                        <button class="shelf-scroll-btn next" onclick="scrollShelf('kdramaRow', 1)"
+                            aria-label="Next">›</button>
+                    </div>
+                </div>
+                <div class="horizontal-scroll-row" id="kdramaRow"></div>
             </div>
 
             <!-- Shelf 6: South Indian Cinema -->
@@ -1778,7 +1820,7 @@
     <script defer src="https://cdn.jsdelivr.net/npm/hls.js@1.5.7/dist/hls.min.js"></script>
     <!-- Plyr Library JS -->
     <script defer src="https://cdn.plyr.io/3.7.8/plyr.polyfilled.js"></script>
-    <script defer src="/static/app.js?v=8.1.5"></script>
+    <script defer src="/static/app.js?v=8.1.6"></script>
     <!-- Monetag Service Worker Registration -->
     <script>
         if ('servi         gator) {

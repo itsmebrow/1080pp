@@ -2474,6 +2474,8 @@ class MovieBoxEngine:
             "hollywood": [],
             "bollywood": [],
             "south_indian": [],
+            "pakistani_dramas": [],
+            "kdrama": [],
             "series": [],
             "anime": [],
             "anime_movies": [],
@@ -2587,7 +2589,11 @@ class MovieBoxEngine:
                 target_key = "series"
             elif "anime" in title or "animation" in title:
                 target_key = "anime"
-            elif "asian drama" in title or "indian drama" in title or "turkish drama" in title or "k-drama" in title:
+            elif "pakistani" in title or "urdu" in title or "hum tv" in title or "ary" in title:
+                target_key = "pakistani_dramas"
+            elif "k-drama" in title or "kdrama" in title or "korean drama" in title:
+                target_key = "kdrama"
+            elif "asian drama" in title or "indian drama" in title or "turkish drama" in title:
                 target_key = "asian_drama"
 
             if target_key:
@@ -2721,10 +2727,80 @@ class MovieBoxEngine:
                 except Exception:
                     pass
 
+        # Dedicated Regional Sections backfill: Pakistani Dramas, K-Dramas, and Indian
+        def _append_regional(target_key: str, raw_subs: List[Dict[str, Any]], expected_stype: Optional[int] = None):
+            for s in raw_subs or []:
+                if not s or s.get("subjectType") == 6 or is_adult_content(s):
+                    continue
+                stype = s.get("subjectType") or expected_stype or 2
+                sid = str(s.get("subjectId") or s.get("subject_id") or "")
+                if not sid or any(x["subject_id"] == sid for x in feed[target_key]):
+                    continue
+                cover_url = s.get("cover", {}).get("url") if isinstance(s.get("cover"), dict) else s.get("cover")
+                raw_t = s.get("title") or ""
+                feed[target_key].append({
+                    "title": raw_t,
+                    "subject_id": sid,
+                    "subject_type": stype,
+                    "detail_path": s.get("detailPath") or s.get("detail_path"),
+                    "cover": cover_url,
+                    "rating": s.get("imdbRatingValue") or s.get("rating") or "N/A",
+                    "genre": s.get("genre"),
+                    "year": s.get("releaseDate", "")[:4] if s.get("releaseDate") else (s.get("year") or "2026"),
+                    "type": classify_content_type(stype, raw_t)
+                })
+
+        def _fetch_country_filter(tab_id: int, country_name: str, per_page: int = 24) -> List[Dict[str, Any]]:
+            try:
+                f_url = f"{API_BASE}/subject/filter"
+                payload = {
+                    "tabId": tab_id,
+                    "filter": {"sort": "RECOMMEND", "genre": "ALL", "country": country_name, "year": "ALL", "language": "ALL"},
+                    "page": 1,
+                    "perPage": per_page,
+                }
+                r = self.session.post(f_url, headers={"User-Agent": WEB_USER_AGENT, "Referer": "https://movieboxhd.net/"}, json=payload, timeout=8)
+                if r.status_code == 200:
+                    return r.json().get("data", {}).get("items") or []
+            except Exception:
+                pass
+            return []
+
+        def _fetch_regional_queries(queries: List[str], limit: int = 24) -> List[Dict[str, Any]]:
+            collected: List[Dict[str, Any]] = []
+            seen_q: set = set()
+            for q in queries:
+                if len(collected) >= limit:
+                    break
+                try:
+                    res = self.api_request("POST", "/wefeed-mobile-bff/subject-api/search", body_dict={"keyword": q, "page": 1, "perPage": 12})
+                    for s in (res.get("data") or {}).get("items") or []:
+                        sid = str(s.get("subjectId") or "")
+                        if sid and sid not in seen_q:
+                            seen_q.add(sid)
+                            collected.append(s)
+                except Exception:
+                    continue
+            return collected
+
+        with ThreadPoolExecutor(max_workers=4) as reg_pool:
+            fut_pk_f = reg_pool.submit(_fetch_country_filter, 5, "Pakistan", 24) if len(feed["pakistani_dramas"]) < 14 else None
+            fut_pk_q = reg_pool.submit(_fetch_regional_queries, ["Pakistani drama", "Kabhi Main Kabhi Tum", "Tere Bin", "Parizaad", "Humsafar"], 20) if len(feed["pakistani_dramas"]) < 14 else None
+            fut_kr_f = reg_pool.submit(_fetch_country_filter, 5, "South Korea", 24) if len(feed["kdrama"]) < 14 else None
+            fut_kr_q = reg_pool.submit(_fetch_regional_queries, ["Korean drama", "Queen of Tears", "Squid Game", "Crash Landing on You", "Vincenzo"], 20) if len(feed["kdrama"]) < 14 else None
+            if fut_pk_f:
+                _append_regional("pakistani_dramas", fut_pk_f.result(), 2)
+            if fut_pk_q and len(feed["pakistani_dramas"]) < 16:
+                _append_regional("pakistani_dramas", fut_pk_q.result(), 2)
+            if fut_kr_f:
+                _append_regional("kdrama", fut_kr_f.result(), 2)
+            if fut_kr_q and len(feed["kdrama"]) < 16:
+                _append_regional("kdrama", fut_kr_q.result(), 2)
+
         # Derive rich genre and highlight shelves for complete site catalog
         all_collected = []
         seen_all = set()
-        for k in ["trending", "cinema", "hollywood", "series", "bollywood", "south_indian", "asian_drama", "anime"]:
+        for k in ["trending", "cinema", "hollywood", "series", "bollywood", "south_indian", "pakistani_dramas", "kdrama", "asian_drama", "anime"]:
             for it in feed.get(k, []):
                 if it["subject_id"] not in seen_all:
                     seen_all.add(it["subject_id"])
@@ -5349,15 +5425,64 @@ def search_online_subtitles(title: str = Query(..., min_length=1), year: Optiona
     }
 
 @app.get("/api/feed")
+def _detect_region_profile(request: Request, country_override: Optional[str] = None) -> Dict[str, Any]:
+    raw_cc = (
+        country_override
+        or request.headers.get("cf-ipcountry")
+        or request.headers.get("x-vercel-ip-country")
+        or request.headers.get("x-country-code")
+        or "US"
+    )
+    cc = str(raw_cc).strip().upper()[:2]
+    if not cc or cc in ("XX", "T1"):
+        cc = "US"
+
+    if cc == "PK":
+        return {
+            "country": cc,
+            "region": "pk",
+            "label": "Pakistan",
+            "hero_cats": ["pakistani_dramas", "bollywood", "trending", "south_indian", "hollywood"],
+        }
+    if cc == "IN":
+        return {
+            "country": cc,
+            "region": "in",
+            "label": "India",
+            "hero_cats": ["bollywood", "south_indian", "trending", "new_releases", "hollywood"],
+        }
+    if cc in ("KR", "JP", "TH", "PH", "ID", "VN", "TW"):
+        return {
+            "country": cc,
+            "region": "kr",
+            "label": "Asia / Korea",
+            "hero_cats": ["kdrama", "asian_drama", "trending", "anime_series", "hollywood"],
+        }
+    if cc in ("AE", "SA", "QA", "KW", "OM", "BH"):
+        return {
+            "country": cc,
+            "region": "me",
+            "label": "Middle East",
+            "hero_cats": ["bollywood", "trending", "pakistani_dramas", "hollywood", "south_indian"],
+        }
+    return {
+        "country": cc,
+        "region": "global",
+        "label": "Global",
+        "hero_cats": ["trending", "new_releases", "hollywood", "bollywood", "kdrama"],
+    }
+
+
 @app.get("/api/feed/home-curated")
-def get_home_curated(response: Response, _bust: Optional[str] = None):
+def get_home_curated(request: Request, response: Response, country: Optional[str] = None, _bust: Optional[str] = None):
     add_cache_headers(response, max_age=300, stale_while_revalidate=60)
+    profile = _detect_region_profile(request, country)
     if _bust:
         app_cache.delete("feed:home_curated")
         app_cache.delete("feed:home_curated:stale")
     fresh = app_cache.get("feed:home_curated")
     if fresh is not None:
-        return fresh
+        return {**fresh, "geo": profile}
     stale = app_cache.get("feed:home_curated:stale")
     if stale is not None:
         # Serve stale immediately (<5ms) and refresh in background
@@ -5369,8 +5494,9 @@ def get_home_curated(response: Response, _bust: Optional[str] = None):
                 finally:
                     app_cache.delete("feed:home_curated:refreshing")
             _bg_executor.submit(_bg_refresh)
-        return stale
-    return engine.get_curated_feed()
+        return {**stale, "geo": profile}
+    feed = engine.get_curated_feed()
+    return {**feed, "geo": profile}
 
 @admin_router.post("/deploy")
 async def trigger_server_deploy(request: Request):
@@ -5658,9 +5784,10 @@ async def trigger_setup_ssl(
 app.include_router(admin_router)
 
 @app.get("/api/hero-trending")
-def get_hero_trending(response: Response):
+def get_hero_trending(request: Request, response: Response, country: Optional[str] = None):
     add_cache_headers(response, max_age=1800, stale_while_revalidate=300)
-    cache_key = "feed:hero_daily_trending"
+    profile = _detect_region_profile(request, country)
+    cache_key = f"feed:hero_daily_trending:{profile['region']}"
     cached = app_cache.get(cache_key)
     if cached is not None:
         return cached
@@ -5669,8 +5796,8 @@ def get_hero_trending(response: Response):
     slides = []
     seen = set()
 
-    # Interleave trending, bollywood, new_releases, south_indian, and hollywood so Hindi & regional cinema are always featured
-    featured_cats = ["trending", "bollywood", "new_releases", "south_indian", "hollywood"]
+    # Geo-targeted hero interleaving based on user's region/country IP
+    featured_cats = profile["hero_cats"]
     cat_items = {c: feed.get(c, []) for c in featured_cats}
     max_c_len = max((len(l) for l in cat_items.values()), default=0)
     interleaved = []
@@ -5711,6 +5838,9 @@ def get_hero_trending(response: Response):
     res = {
         "items": slides,
         "count": len(slides),
+        "region_code": profile["country"],
+        "region": profile["region"],
+        "region_label": profile["label"],
         "updated_at": int(time.time())
     }
     app_cache.set(cache_key, res, ttl=86400)  # 24-hour cache for daily auto-refresh
@@ -5722,7 +5852,7 @@ def get_movies(page: int = 1, per_page: int = 24, sort: str = "RECOMMEND", categ
     feed = engine.get_curated_feed()
 
     # Dedicated shelf category direct access
-    shelf_keys = ["hollywood", "bollywood", "cinema", "south_indian", "trending", "action", "scifi", "comedy", "horror", "top_rated", "new_releases"]
+    shelf_keys = ["hollywood", "bollywood", "cinema", "south_indian", "pakistani_dramas", "kdrama", "trending", "action", "scifi", "comedy", "horror", "top_rated", "new_releases"]
     if category in shelf_keys:
         items = feed.get(category, [])
         total = len(items)
