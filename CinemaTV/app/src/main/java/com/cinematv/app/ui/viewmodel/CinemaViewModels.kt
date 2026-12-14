@@ -334,6 +334,20 @@ class PlayerViewModel(private val repository: CinemaRepository) : ViewModel() {
         _uiState.value = _uiState.value.copy(activeSubtitle = sub)
     }
 
+    fun reportCurrentStream(subjectId: String, title: String, mediaType: String, season: Int, episode: Int) {
+        viewModelScope.launch {
+            val srv = if (_uiState.value.useProxy) "Proxy" else (_uiState.value.activeStream?.quality ?: "S1 Direct")
+            repository.submitBrokenStreamReport(
+                subjectId = subjectId,
+                title = title,
+                mediaType = mediaType,
+                season = season,
+                episode = episode,
+                server = srv,
+            )
+        }
+    }
+
     fun switchToProxyFallback(): Boolean {
         val cur = _uiState.value
         val active = cur.activeStream ?: return false

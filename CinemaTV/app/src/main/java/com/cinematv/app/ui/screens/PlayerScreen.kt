@@ -512,6 +512,7 @@ fun PlayerScreen(
 
     var resizeMode by remember { mutableIntStateOf(AspectRatioFrameLayout.RESIZE_MODE_FIT) }
     var tvUpscaleEnhanced by remember { mutableStateOf(true) }
+    var streamReported by remember(subjectId, season, episode) { mutableStateOf(false) }
     val scaleLabel = when (resizeMode) {
         AspectRatioFrameLayout.RESIZE_MODE_ZOOM -> "Zoom"
         AspectRatioFrameLayout.RESIZE_MODE_FILL -> "Fill"
@@ -999,6 +1000,30 @@ fun PlayerScreen(
                             shape = ButtonDefaults.shape(RoundedCornerShape(8.dp)),
                         ) {
                             Text(if (tvUpscaleEnhanced) "TV Upscale: On" else "TV Upscale: Off")
+                        }
+
+                        Button(
+                            onClick = {
+                                if (!streamReported) {
+                                    streamReported = true
+                                    viewModel.reportCurrentStream(
+                                        subjectId = subjectId,
+                                        title = state.title.ifBlank { title },
+                                        mediaType = type,
+                                        season = season,
+                                        episode = episode,
+                                    )
+                                }
+                            },
+                            colors = ButtonDefaults.colors(
+                                containerColor = if (streamReported) Color(0xFF16A34A) else CinemaColors.GlassSurface,
+                                contentColor = Color.White,
+                                focusedContainerColor = CinemaColors.ElectricCyan,
+                                focusedContentColor = CinemaColors.ObsidianBg,
+                            ),
+                            shape = ButtonDefaults.shape(RoundedCornerShape(8.dp)),
+                        ) {
+                            Text(if (streamReported) "✓ Reported" else "⚠ Report")
                         }
 
                         Button(

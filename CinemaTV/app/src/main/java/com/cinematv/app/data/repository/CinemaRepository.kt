@@ -107,6 +107,32 @@ class CinemaRepository(
         return getPlayerMetadata(subjectId, currentSeason, currentEpisode).nextEpisode
     }
 
+    suspend fun submitBrokenStreamReport(
+        subjectId: String,
+        title: String,
+        mediaType: String,
+        season: Int,
+        episode: Int,
+        server: String,
+        notes: String = "Reported from CinemaTV player",
+    ): Boolean {
+        return runCatching {
+            val payload = mapOf<String, Any>(
+                "kind" to "broken_stream",
+                "title" to title.ifBlank { subjectId },
+                "media_type" to mediaType,
+                "season" to season,
+                "episode" to episode,
+                "subject_id" to subjectId,
+                "server" to server,
+                "notes" to notes,
+                "platform" to "tv",
+            )
+            api.submitUserRequest(payload)
+            true
+        }.getOrDefault(false)
+    }
+
     private suspend fun fetchFeed(forceRefresh: Boolean = false): FeedResponseDto = feedMutex.withLock {
         val now = System.currentTimeMillis()
         val cur = cachedFeed

@@ -444,6 +444,126 @@ async def report_crash(request: Request):
             pass
     return {"status": "ok"}
 
+
+USER_REQUESTS_FILE = os.path.join(BASE_DIR, "data", "user_requests.json")
+
+
+def _load_user_requests() -> List[Dict[str, Any]]:
+    try:
+        if os.path.exists(USER_REQUESTS_FILE):
+            with open(USER_REQUESTS_FILE, "r", encoding="utf-8") as f:
+                data = json.load(f)
+                if isinstance(data, list):
+                    return data
+    except Exception:
+        pass
+    return []
+
+
+def _save_user_requests(items: List[Dict[str, Any]]) -> None:
+    os.makedirs(os.path.dirname(USER_REQUESTS_FILE), exist_ok=True)
+    with open(USER_REQUESTS_FILE, "w", encoding="utf-8") as f:
+        json.dump(items[:1000], f, ensure_ascii=False, indent=2)
+
+
+@app.post("/api/requests/submit")
+async def submit_user_request(request: Request):
+    try:
+        body = await request.json()
+    except Exception:
+        raise HTTPException(status_code=400, detail="Invalid JSON payload")
+    if not isinstance(body, dict):
+        raise HTTPException(status_code=400, detail="Payload must be an object")
+
+    kind = str(body.get("kind") or "request").strip().lower()
+    if kind not in ("request", "broken_stream"):
+        kind = "request"
+    title = str(body.get("title") or "").strip()[:160]
+    if not title:
+        raise HTTPException(status_code=400, detail="Title is required")
+
+    media_type = str(body.get("media_type") or "Movie").strip()[:40]
+    platform = str(body.get("platform") or "web").strip().lower()[:20]
+    subject_id = str(body.get("subject_id") or "").strip()[:80]
+    server = str(body.get("server") or "").strip()[:80]
+    notes = str(body.get("notes") or "").strip()[:500]
+    contact = str(body.get("contact") or "").strip()[:120]
+    try:
+        season = max(0, int(body.get("season") or 0))
+    except Exception:
+        season = 0
+    try:
+        episode = max(0, int(body.get("episode") or 0))
+    except Exception:
+        episode = 0
+
+    client_ip = (
+        request.headers.get("cf-connecting-ip")
+        or request.headers.get("x-forwarded-for")
+        or (request.client.host if request.client else "")
+    )
+    if "," in client_ip:
+        client_ip = client_ip.split(",")[0].strip()
+
+    entry = {
+        "id": f"req_{int(time.time() * 1000)}",
+        "kind": kind,
+        "title": title,
+        "media_type": media_type,
+        "season": season,
+        "episode": episode,
+        "subject_id": subject_id,
+        "server": server,
+        "platform": platform,
+        "notes": notes,
+        "contact": contact,
+        "status": "open",
+        "client_ip": client_ip,
+        "created_at": datetime.now(timezone.utc).isoformat(),
+    }
+
+    with _file_state_lock:
+        items = _load_user_requests()
+        items.insert(0, entry)
+        _save_user_requests(items)
+
+    return {
+        "status": "ok",
+        "id": entry["id"],
+        "message": "Report received! Our team will check this stream." if kind == "broken_stream" else "Request received! We'll add this title/season soon.",
+    }
+
+
+@admin_router.get("/requests")
+async def list_user_requests(kind: Optional[str] = None, status: Optional[str] = None, limit: int = 200):
+    with _file_state_lock:
+        items = _load_user_requests()
+    if kind:
+        items = [x for x in items if x.get("kind") == kind]
+    if status:
+        items = [x for x in items if x.get("status") == status]
+    return {"count": len(items), "items": items[:max(1, min(limit, 1000))]}
+
+
+@admin_router.post("/requests/{req_id}/status")
+async def update_user_request_status(req_id: str, status: str = Query(...)):
+    norm_status = status.strip().lower()
+    if norm_status not in ("open", "in_progress", "resolved", "dismissed"):
+        raise HTTPException(status_code=400, detail="Invalid status")
+    with _file_state_lock:
+        items = _load_user_requests()
+        updated = None
+        for it in items:
+            if it.get("id") == req_id:
+                it["status"] = norm_status
+                it["updated_at"] = datetime.now(timezone.utc).isoformat()
+                updated = it
+                break
+        if updated is None:
+            raise HTTPException(status_code=404, detail="Request not found")
+        _save_user_requests(items)
+    return {"status": "ok", "item": updated}
+
 import sqlite3
 
 _SHARED_CACHE_PREFIXES = (

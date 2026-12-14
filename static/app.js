@@ -6820,3 +6820,90 @@ function escapeAttr(str) {
     if (!str) return '';
     return String(str).replace(/'/g, "\\'").replace(/"/g, '\\"');
 }
+
+// ─── USER REQUEST & BROKEN STREAM REPORT MODAL ────────────────────────────────
+function setRequestModalKind(kind) {
+    const norm = kind === 'broken_stream' ? 'broken_stream' : 'request';
+    const inp = document.getElementById('reqKindInput');
+    if (inp) inp.value = norm;
+    const bReq = document.getElementById('reqKindBtn-request');
+    const bBrk = document.getElementById('reqKindBtn-broken_stream');
+    if (bReq && bBrk) {
+        if (norm === 'request') {
+            bReq.style.background = '#0284c7'; bReq.style.color = '#fff';
+            bBrk.style.background = 'rgba(255,255,255,0.05)'; bBrk.style.color = '#cbd5e1';
+        } else {
+            bBrk.style.background = '#dc2626'; bBrk.style.color = '#fff';
+            bReq.style.background = 'rgba(255,255,255,0.05)'; bReq.style.color = '#cbd5e1';
+        }
+    }
+}
+
+function openRequestReportModal(kind = 'request', prefill = {}) {
+    const modal = document.getElementById('requestReportModal');
+    if (!modal) return;
+    setRequestModalKind(kind);
+    document.getElementById('reqTitleInput').value = prefill.title || '';
+    document.getElementById('reqSubjectIdInput').value = prefill.subject_id || '';
+    document.getElementById('reqServerInput').value = prefill.server || '';
+    document.getElementById('reqSeasonInput').value = prefill.season || '';
+    document.getElementById('reqEpisodeInput').value = prefill.episode || '';
+    document.getElementById('reqNotesInput').value = prefill.notes || '';
+    const mt = document.getElementById('reqMediaTypeInput');
+    if (mt && prefill.media_type) mt.value = prefill.media_type;
+    modal.style.display = 'flex';
+}
+
+function closeRequestReportModal() {
+    const modal = document.getElementById('requestReportModal');
+    if (modal) modal.style.display = 'none';
+}
+
+function reportCurrentPlayingStream() {
+    const title = (activeMediaMeta && activeMediaMeta.title) || document.getElementById('playerHeaderTitle')?.textContent || '';
+    const isSport = String(currentPlayingSubjectId || '').startsWith('sport_');
+    const isSeries = !isSport && (currentSeason > 0 || currentEpisode > 0);
+    openRequestReportModal('broken_stream', {
+        title: title.trim(),
+        subject_id: currentPlayingSubjectId || '',
+        server: currentSelectedServer || '',
+        season: isSeries ? currentSeason : '',
+        episode: isSeries ? currentEpisode : '',
+        media_type: isSport ? 'Live Sport' : (isSeries ? 'TV Series' : 'Movie'),
+        notes: ''
+    });
+}
+
+async function submitUserRequestForm(e) {
+    e.preventDefault();
+    const btn = document.getElementById('reqSubmitBtn');
+    const title = (document.getElementById('reqTitleInput')?.value || '').trim();
+    if (!title) return;
+    const payload = {
+        kind: document.getElementById('reqKindInput')?.value || 'request',
+        title,
+        media_type: document.getElementById('reqMediaTypeInput')?.value || 'Movie',
+        season: parseInt(document.getElementById('reqSeasonInput')?.value || '0', 10) || 0,
+        episode: parseInt(document.getElementById('reqEpisodeInput')?.value || '0', 10) || 0,
+        subject_id: document.getElementById('reqSubjectIdInput')?.value || '',
+        server: document.getElementById('reqServerInput')?.value || '',
+        notes: (document.getElementById('reqNotesInput')?.value || '').trim(),
+        platform: 'web'
+    };
+    if (btn) { btn.disabled = true; btn.textContent = 'Submitting…'; }
+    try {
+        const res = await fetch('/api/requests/submit', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload)
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || 'Submission failed');
+        showToast(data.message || 'Submitted! Thank you.', 'success');
+        closeRequestReportModal();
+    } catch (err) {
+        showToast(`Failed: ${err.message}`, 'error');
+    } finally {
+        if (btn) { btn.disabled = false; btn.textContent = 'Submit'; }
+    }
+}

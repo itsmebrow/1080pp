@@ -11,7 +11,9 @@ import com.cinematv.app.data.model.StreamResponseDto
 import okhttp3.OkHttpClient
 import retrofit2.Retrofit
 import retrofit2.converter.gson.GsonConverterFactory
+import retrofit2.http.Body
 import retrofit2.http.GET
+import retrofit2.http.POST
 import retrofit2.http.Path
 import retrofit2.http.Query
 import java.net.URLEncoder
@@ -50,6 +52,9 @@ interface CinemaApiService {
 
     @GET("api/tv/version")
     suspend fun getTvVersion(): TvVersionDto
+
+    @POST("api/requests/submit")
+    suspend fun submitUserRequest(@Body payload: Map<String, Any>): Map<String, Any>
 
     companion object {
         const val BASE_URL = "https://movieverse.click/"

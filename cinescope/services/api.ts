@@ -222,3 +222,22 @@ export function resolvePoster(url?: string): string {
   return clean;
 }
 
+export async function submitUserRequest(payload: {
+  kind: 'request' | 'broken_stream';
+  title: string;
+  media_type?: string;
+  season?: number;
+  episode?: number;
+  subject_id?: string;
+  server?: string;
+  notes?: string;
+  platform?: string;
+}): Promise<{ status: string; id?: string; message?: string }> {
+  const res = await fetch(`${BASE}/api/requests/submit`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ platform: 'android', ...payload }),
+  });
+  return res.json();
+}
+
