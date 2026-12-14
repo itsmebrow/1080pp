@@ -4174,7 +4174,7 @@ async def get_live_sports_channels(response: Response):
         mk = _match_key(ch_obj["name"])
         if mk:
             match_pools.setdefault(mk, []).append(ch_obj)
-        elif not ch_obj["is_live_event"]:
+        else:
             b = _sport_bucket(ch_obj)
             bucket_pools.setdefault(b, []).append(ch_obj)
 
@@ -4183,7 +4183,7 @@ async def get_live_sports_channels(response: Response):
         mk = _match_key(ch_obj["name"])
         if mk:
             alts = [alt for alt in (match_pools.get(mk) or []) if alt["id"] != ch_obj["id"]]
-        elif not ch_obj["is_live_event"]:
+        else:
             b = _sport_bucket(ch_obj)
             pool = bucket_pools.get(b) or []
             base_tok = re.sub(r'[^a-z0-9]+', ' ', ch_obj["name"].lower()).strip().split()[:2]
@@ -4193,8 +4193,6 @@ async def get_live_sports_channels(response: Response):
             ]
             others = [alt for alt in pool if alt["id"] != ch_obj["id"] and alt not in same_family]
             alts = same_family + others
-        else:
-            alts = []
 
         for idx, alt in enumerate(alts[:3], start=2):
             srvs.append({
