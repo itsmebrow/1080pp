@@ -433,6 +433,8 @@ function switchTab(tabId) {
         loadMovies(1);
     } else if (tabId === 'series' && !document.getElementById('seriesCatalogGrid').dataset.loaded) {
         loadTVSeries(1);
+    } else if (tabId === 'sports') {
+        loadLiveSports(false);
     } else if (tabId === 'watchlist') {
         renderWatchlistGrid();
     }
@@ -5662,6 +5664,129 @@ function toggleDetailWatchlist() {
     localStorage.setItem('moviebox_watchlist', JSON.stringify(list));
     updateWatchlistBadge();
     if (currentTab === 'watchlist') renderWatchlistGrid();
+}
+
+// ─── LIVE SPORTS TAB & PLAYER INTEGRATION ────────────────────────────────────
+let _liveSportsChannels = [];
+let _liveSportsCategory = 'all';
+
+async function loadLiveSports(forceRefresh = false) {
+    const grid = document.getElementById('sportsCatalogGrid');
+    const pills = document.getElementById('sportsCategoryPills');
+    const sub = document.getElementById('sportsSubtitle');
+    if (!grid) return;
+
+    if (!forceRefresh && _liveSportsChannels.length > 0 && grid.dataset.loaded === '1') {
+        renderLiveSportsGrid();
+        return;
+    }
+
+    grid.innerHTML = '<div class="grid-loading">Scanning live sports channels…</div>';
+    try {
+        const res = await fetch('/api/sports/channels').then(r => r.json());
+        if (!res.available) {
+            if (sub) sub.textContent = 'Live Sports server is offline (start live-sports on port 8765)';
+            grid.innerHTML = `<div class="grid-loading" style="grid-column:1/-1;max-width:600px;margin:24px auto;text-align:center;">
+                <p style="margin-bottom:8px;color:#f87171;font-weight:700;">Live Sports backend not reachable on port 8765</p>
+                <p style="font-size:13px;color:#94a3b8;">Start <code>ghcr.io/yowmamasita/live-sports:latest</code> on your VPS and click Refresh.</p>
+            </div>`;
+            if (pills) pills.innerHTML = '';
+            return;
+        }
+        _liveSportsChannels = res.channels || [];
+        grid.dataset.loaded = '1';
+        if (sub) sub.textContent = `${_liveSportsChannels.length} live channels & matches ready in HD`;
+        renderLiveSportsPills(res.categories || []);
+        renderLiveSportsGrid();
+    } catch (err) {
+        grid.innerHTML = `<div class="grid-loading">Failed to load Live Sports: ${escapeHtml(err.message)}</div>`;
+    }
+}
+
+function renderLiveSportsPills(categories) {
+    const pills = document.getElementById('sportsCategoryPills');
+    if (!pills) return;
+    const allCats = ['all', 'live_events', ...categories];
+    pills.innerHTML = allCats.map(cat => {
+        const label = cat === 'all' ? 'All Channels' : (cat === 'live_events' ? '🔴 Live Events' : cat);
+        const active = _liveSportsCategory === cat ? 'active' : '';
+        return `<button class="quick-cat-chip ${active}" onclick="filterSportsCategory('${escapeHtml(cat)}')">${escapeHtml(label)}</button>`;
+    }).join('');
+}
+
+function filterSportsCategory(cat) {
+    _liveSportsCategory = cat || 'all';
+    const pills = document.getElementById('sportsCategoryPills');
+    if (pills) {
+        pills.querySelectorAll('.quick-cat-chip').forEach(btn => {
+            const txt = btn.textContent.trim();
+            const isMatch = (_liveSportsCategory === 'all' && txt === 'All Channels') ||
+                (_liveSportsCategory === 'live_events' && txt.includes('Live Events')) ||
+                txt === _liveSportsCategory;
+            btn.classList.toggle('active', isMatch);
+        });
+    }
+    renderLiveSportsGrid();
+}
+
+function renderLiveSportsGrid() {
+    const grid = document.getElementById('sportsCatalogGrid');
+    if (!grid) return;
+    let list = _liveSportsChannels;
+    if (_liveSportsCategory === 'live_events') {
+        list = list.filter(c => c.is_live_event);
+    } else if (_liveSportsCategory !== 'all') {
+        list = list.filter(c => c.group === _liveSportsCategory);
+    }
+    if (!list.length) {
+        grid.innerHTML = '<div class="grid-loading">No live channels in this category right now.</div>';
+        return;
+    }
+    grid.innerHTML = list.map(ch => `
+        <div class="movie-card" onclick="playLiveSportChannel('${escapeHtml(ch.id)}', '${escapeHtml(ch.name.replace(/'/g, "\\'"))}', '${escapeHtml(ch.stream_url)}')">
+            <div class="card-poster" style="display:flex;align-items:center;justify-content:center;background:linear-gradient(135deg,#0f172a,#1e293b);padding:14px;text-align:center;">
+                ${ch.logo ? `<img src="${escapeHtml(ch.logo)}" alt="${escapeHtml(ch.name)}" loading="lazy" style="max-height:70%;max-width:85%;object-fit:contain;" onerror="this.style.display='none'">` : `<span style="font-size:28px;">🏆</span>`}
+                <span class="card-badge" style="background:#ef4444;color:#fff;font-weight:800;">● LIVE</span>
+                <div class="card-play-overlay"><div class="play-circle">▶</div></div>
+            </div>
+            <div class="card-info">
+                <div class="card-title">${escapeHtml(ch.name)}</div>
+                <div class="card-meta"><span>${escapeHtml(ch.group)}</span></div>
+            </div>
+        </div>
+    `).join('');
+}
+
+function playLiveSportChannel(channelId, channelName, streamUrl) {
+    window._failedStreamUrls = new Set();
+    window._triedTier2Fallback = true;
+    currentPlayingSubjectId = `sport_${channelId}`;
+    currentSeason = 0;
+    currentEpisode = 0;
+    activeStreamList = [{
+        source: 'Live Sports HLS',
+        format: 'HLS',
+        quality: 'HD Live',
+        quality_value: 1080,
+        url: streamUrl,
+        headers: {},
+    }];
+    activeDubsList = [];
+    activeCaptionList = [];
+    activeMediaMeta = { title: channelName, type: 'Live Sports', subject_type: 1, cover: null };
+    _testedServersList = [{
+        id: 'direct',
+        name: '🔴 Live Sports HD',
+        status: 'healthy',
+        latency_ms: 0,
+        type: 'direct',
+        stream_meta: activeStreamList[0],
+    }];
+    currentSelectedServer = 'direct';
+    renderSettingsServerList(_testedServersList, 'direct');
+    renderSettingsAudioList([]);
+    renderSettingsSubsList([]);
+    playInCinemaModal(encodeURIComponent(JSON.stringify(activeStreamList[0])), 0);
 }
 
 function renderWatchlistGrid() {

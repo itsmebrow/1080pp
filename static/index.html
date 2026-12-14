@@ -137,6 +137,10 @@
                     </svg>
                     TV Series
                 </button>
+                <button class="nav-btn" id="tabBtn-sports" onclick="switchTab('sports')">
+                    <span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:#ef4444;margin-right:4px;"></span>
+                    Live Sports
+                </button>
                 <button class="nav-btn" id="tabBtn-watchlist" onclick="switchTab('watchlist')">
                     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                         <path d="m19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16z" />
@@ -185,6 +189,7 @@
         <button class="quick-cat-chip active" onclick="switchTab('home')">Home</button>
         <button class="quick-cat-chip" onclick="switchTab('movies')">Movies</button>
         <button class="quick-cat-chip" onclick="switchTab('series')">TV Series</button>
+        <button class="quick-cat-chip" onclick="switchTab('sports')">🔴 Live Sports</button>
         <button class="quick-cat-chip" onclick="browseMoviesByCategory('hollywood')">Hollywood</button>
         <button class="quick-cat-chip" onclick="browseMoviesByCategory('bollywood')">Bollywood</button>
         <button class="quick-cat-chip" onclick="browseMoviesByCategory('south_indian')">South Indian</button>
@@ -677,6 +682,21 @@
                 <button class="btn btn-ghost" id="seriesPrevBtn" onclick="changeSeriesPage(-1)">← Previous</button>
                 <span class="page-indicator" id="seriesPageIndicator">Page 1</span>
                 <button class="btn btn-ghost" id="seriesNextBtn" onclick="changeSeriesPage(1)">Next →</button>
+            </div>
+        </section>
+
+        <!-- TAB: LIVE SPORTS -->
+        <section id="tab-sports" class="tab-pane">
+            <div class="shelf-header">
+                <div>
+                    <h1 class="page-title">🔴 Live Sports</h1>
+                    <p class="page-subtitle" id="sportsSubtitle">Live matches &amp; 24/7 sports channels in HD</p>
+                </div>
+                <button class="btn btn-ghost" onclick="loadLiveSports(true)">↻ Refresh</button>
+            </div>
+            <div id="sportsCategoryPills" style="display:flex;flex-wrap:wrap;gap:8px;padding:0 4px 18px;"></div>
+            <div class="cards-grid" id="sportsCatalogGrid">
+                <div class="grid-loading">Loading live sports channels…</div>
             </div>
         </section>
 
@@ -1528,6 +1548,13 @@
                 <polyline points="17 2 12 7 7 2" />
             </svg>
             <span>Series</span>
+        </button>
+        <button class="mob-nav-item" id="mobTab-sports" onclick="switchTab('sports')">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <circle cx="12" cy="12" r="9" />
+                <path d="M12 3a14 14 0 0 0 0 18M12 3a14 14 0 0 1 0 18M3 12h18" />
+            </svg>
+            <span>Sports</span>
         </button>
         <button class="mob-nav-item" id="mobTab-watchlist" onclick="switchTab('watchlist')">
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">

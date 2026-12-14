@@ -55,7 +55,7 @@ app = FastAPI(
 )
 
 # ── Selective GZip: compress JSON/text/HTML/VTT > 1KB, NEVER touch binary video/image/APK streams ──
-_GZIP_SKIP_PREFIXES = ("/api/proxy/stream", "/api/torrent/stream", "/api/image", "/api/proxy/image", "/download/app", "/download/tv")
+_GZIP_SKIP_PREFIXES = ("/api/proxy/stream", "/api/torrent/stream", "/api/torrent/hls", "/api/sports/", "/api/image", "/api/proxy/image", "/download/app", "/download/tv")
 
 class SelectiveGZipMiddleware:
     def __init__(self, app, minimum_size: int = 1024):
@@ -4032,6 +4032,128 @@ async def probe_stream_servers(
 
 
 TORRENT_BRIDGE_URL = os.getenv("TORRENT_BRIDGE_URL", "http://127.0.0.1:4001")
+LIVE_SPORTS_URL = os.getenv("LIVE_SPORTS_URL", "http://127.0.0.1:8765").rstrip("/")
+
+
+def _rewrite_sports_m3u8(text: str) -> str:
+    text = text.replace(f"{LIVE_SPORTS_URL}/proxy/", "/api/sports/proxy/")
+    text = text.replace('"/proxy/', '"/api/sports/proxy/')
+    text = text.replace("'/proxy/", "'/api/sports/proxy/")
+    lines = []
+    for line in text.splitlines():
+        if line.startswith("/proxy/"):
+            lines.append("/api/sports" + line)
+        else:
+            lines.append(line)
+    return "\n".join(lines) + ("\n" if text.endswith("\n") else "")
+
+
+async def _proxy_sports_upstream(request: Request, target_url: str):
+    fwd_headers = {}
+    if request.headers.get("range"):
+        fwd_headers["Range"] = request.headers["range"]
+    if request.headers.get("user-agent"):
+        fwd_headers["User-Agent"] = request.headers["user-agent"]
+
+    client = httpx.AsyncClient(timeout=httpx.Timeout(connect=8.0, read=25.0, write=10.0, pool=5.0), follow_redirects=True)
+    try:
+        req = client.build_request("GET", target_url, headers=fwd_headers)
+        upstream = await client.send(req, stream=True)
+    except Exception as exc:
+        await client.aclose()
+        raise HTTPException(status_code=502, detail=f"Live sports stream unavailable: {exc}")
+
+    ctype = (upstream.headers.get("content-type") or "").lower()
+    is_m3u8 = ("mpegurl" in ctype) or target_url.split("?")[0].endswith(".m3u8") or "/stream/" in target_url.split("?")[0]
+    if is_m3u8 and upstream.status_code == 200:
+        try:
+            body_bytes = await upstream.aread()
+        finally:
+            await upstream.aclose()
+            await client.aclose()
+        rewritten = _rewrite_sports_m3u8(body_bytes.decode("utf-8", errors="replace"))
+        return Response(
+            content=rewritten,
+            status_code=200,
+            media_type="application/vnd.apple.mpegurl",
+            headers={"Cache-Control": "no-store", "Access-Control-Allow-Origin": "*"},
+        )
+
+    resp_headers = {"Cache-Control": "no-store", "Access-Control-Allow-Origin": "*"}
+    for h in ("content-range", "accept-ranges", "content-length"):
+        if upstream.headers.get(h):
+            resp_headers[h.title()] = upstream.headers[h]
+    media_type = upstream.headers.get("content-type") or "video/mp2t"
+
+    async def _iter():
+        try:
+            async for chunk in upstream.aiter_bytes(chunk_size=64 * 1024):
+                yield chunk
+        finally:
+            await upstream.aclose()
+            await client.aclose()
+
+    return StreamingResponse(_iter(), status_code=upstream.status_code, media_type=media_type, headers=resp_headers)
+
+
+@app.get("/api/sports/channels")
+async def get_live_sports_channels(response: Response):
+    response.headers["Cache-Control"] = "no-store"
+    try:
+        async with httpx.AsyncClient(timeout=8.0) as client:
+            r = await client.get(f"{LIVE_SPORTS_URL}/api/channels")
+            if r.status_code != 200:
+                return {"available": False, "channels": [], "categories": [], "error": f"HTTP {r.status_code}"}
+            raw = r.json()
+    except Exception as exc:
+        return {"available": False, "channels": [], "categories": [], "error": str(exc)}
+
+    raw_list = raw if isinstance(raw, list) else (raw.get("channels") or raw.get("items") or [])
+    channels = []
+    categories_set = []
+    for ch in raw_list:
+        if not isinstance(ch, dict):
+            continue
+        alive = ch.get("alive")
+        status_str = str(ch.get("status") or "").lower()
+        if alive is False or status_str in ("dead", "offline", "down"):
+            continue
+        cid = str(ch.get("id") or ch.get("channel_id") or ch.get("slug") or "").strip()
+        name = str(ch.get("name") or ch.get("title") or cid).strip()
+        if not cid or not name:
+            continue
+        group = str(ch.get("group") or ch.get("category") or ch.get("genre") or "Sports").strip()
+        if group not in categories_set:
+            categories_set.append(group)
+        channels.append({
+            "id": cid,
+            "name": name,
+            "group": group,
+            "logo": ch.get("logo") or ch.get("poster") or "",
+            "is_live_event": group.lower().startswith("live:"),
+            "stream_url": f"/api/sports/stream/{urllib.parse.quote(cid, safe='')}",
+        })
+
+    return {
+        "available": True,
+        "count": len(channels),
+        "categories": categories_set,
+        "channels": channels,
+    }
+
+
+@app.get("/api/sports/stream/{channel_id}")
+async def proxy_live_sports_stream(request: Request, channel_id: str):
+    qs = f"?{request.url.query}" if request.url.query else ""
+    target = f"{LIVE_SPORTS_URL}/stream/{urllib.parse.quote(channel_id, safe='')}{qs}"
+    return await _proxy_sports_upstream(request, target)
+
+
+@app.get("/api/sports/proxy/{subpath:path}")
+async def proxy_live_sports_asset(request: Request, subpath: str):
+    qs = f"?{request.url.query}" if request.url.query else ""
+    target = f"{LIVE_SPORTS_URL}/proxy/{subpath}{qs}"
+    return await _proxy_sports_upstream(request, target)
 
 
 async def _resolve_torrent_streams(
