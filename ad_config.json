@@ -36,10 +36,27 @@
     "subline": "High-speed download begins automatically in 5s..."
   },
   "admob": {
-    "enabled": false,
-    "app_id": "",
-    "banner_unit_id": "",
-    "interstitial_unit_id": "",
-    "interstitial_frequency": 4
+    "enabled": true,
+    "test_mode": true,
+    "publisher_id": "",
+    "app_id": "ca-app-pub-3940256099942544~3347511713",
+    "banner_browse_unit_id": "ca-app-pub-3940256099942544/6300978111",
+    "banner_detail_unit_id": "ca-app-pub-3940256099942544/6300978111",
+    "interstitial_transition_unit_id": "ca-app-pub-3940256099942544/1033173712",
+    "rewarded_unlock_unit_id": "ca-app-pub-3940256099942544/5224354917",
+    "test_device_ids": [],
+    "policy": {
+      "cold_start_grace_seconds": 5,
+      "interstitial_min_gap_seconds": 180,
+      "interstitial_max_per_session": 6,
+      "interstitial_debounce_ms": 400,
+      "banner_refresh_seconds": 60,
+      "player_ads_allowed": false,
+      "live_sports_preroll_only": true,
+      "kids_mode_no_midroll_under_seconds": 300,
+      "ump_consent_required": true,
+      "privacy_policy_url": "https://movieverse.click/privacy",
+      "backfill_network": "monetag_adsterra"
+    }
   }
 }

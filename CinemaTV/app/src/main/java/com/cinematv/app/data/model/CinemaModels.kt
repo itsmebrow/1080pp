@@ -222,11 +222,38 @@ data class AdsterraConfigDto(
     @SerializedName("direct_link") val directLink: String = ""
 )
 
+data class AdmobPolicyDto(
+    @SerializedName("cold_start_grace_seconds") val coldStartGraceSeconds: Int = 5,
+    @SerializedName("interstitial_min_gap_seconds") val interstitialMinGapSeconds: Int = 180,
+    @SerializedName("interstitial_max_per_session") val interstitialMaxPerSession: Int = 6,
+    @SerializedName("interstitial_debounce_ms") val interstitialDebounceMs: Long = 400L,
+    @SerializedName("banner_refresh_seconds") val bannerRefreshSeconds: Int = 60,
+    @SerializedName("player_ads_allowed") val playerAdsAllowed: Boolean = false,
+    @SerializedName("live_sports_preroll_only") val liveSportsPrerollOnly: Boolean = true,
+    @SerializedName("kids_mode_no_midroll_under_seconds") val kidsModeNoMidrollUnderSeconds: Int = 300,
+    @SerializedName("ump_consent_required") val umpConsentRequired: Boolean = true,
+    @SerializedName("privacy_policy_url") val privacyPolicyUrl: String = "https://movieverse.click/privacy",
+    @SerializedName("backfill_network") val backfillNetwork: String = "monetag_adsterra"
+)
+
+data class AdmobConfigDto(
+    val enabled: Boolean = true,
+    @SerializedName("test_mode") val testMode: Boolean = true,
+    @SerializedName("app_id") val appId: String = "ca-app-pub-3940256099942544~3347511713",
+    @SerializedName("banner_browse_unit_id") val bannerBrowseUnitId: String = "ca-app-pub-3940256099942544/6300978111",
+    @SerializedName("banner_detail_unit_id") val bannerDetailUnitId: String = "ca-app-pub-3940256099942544/6300978111",
+    @SerializedName("interstitial_transition_unit_id") val interstitialTransitionUnitId: String = "ca-app-pub-3940256099942544/1033173712",
+    @SerializedName("rewarded_unlock_unit_id") val rewardedUnlockUnitId: String = "ca-app-pub-3940256099942544/5224354917",
+    @SerializedName("test_device_ids") val testDeviceIds: List<String> = emptyList(),
+    val policy: AdmobPolicyDto = AdmobPolicyDto()
+)
+
 data class AdConfigDto(
     val enabled: Boolean = true,
     val monetag: MonetagConfigDto = MonetagConfigDto(),
     val adsterra: AdsterraConfigDto = AdsterraConfigDto(),
-    @SerializedName("video_preroll") val videoPreroll: VideoPrerollDto = VideoPrerollDto()
+    @SerializedName("video_preroll") val videoPreroll: VideoPrerollDto = VideoPrerollDto(),
+    val admob: AdmobConfigDto = AdmobConfigDto()
 )
 
 data class TvVersionDto(

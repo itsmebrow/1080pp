@@ -49,6 +49,7 @@ import androidx.navigation.navArgument
 import com.cinematv.app.data.model.CinemaDetail
 import com.cinematv.app.data.model.CinemaItem
 import com.cinematv.app.data.model.TvVersionDto
+import com.cinematv.app.data.remote.TvAdManager
 import com.cinematv.app.data.remote.TvUpdateManager
 import com.cinematv.app.ui.components.CinemaTopBar
 import com.cinematv.app.ui.components.TopDestination
@@ -72,6 +73,7 @@ import kotlinx.coroutines.launch
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        TvAdManager.initWithConsent(this)
         val repository = (applicationContext as CinemaTvApplication).repository
         val factory = CinemaViewModelFactory(repository)
 

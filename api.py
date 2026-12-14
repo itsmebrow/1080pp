@@ -6287,6 +6287,42 @@ def get_home():
             continue
     return {"data": {}, "status": "error", "message": "All upstream home endpoints failed"}
 
+@app.get("/app-ads.txt", response_class=PlainTextResponse)
+def get_app_ads_txt():
+    pub_id = os.getenv("ADMOB_PUBLISHER_ID", "").strip()
+    if not pub_id:
+        try:
+            cfg_path = os.path.join(os.path.dirname(__file__), "ad_config.json")
+            if os.path.exists(cfg_path):
+                with open(cfg_path, "r", encoding="utf-8") as f:
+                    pub_id = str((json.load(f).get("admob") or {}).get("publisher_id") or "").strip()
+        except Exception:
+            pub_id = ""
+    if pub_id:
+        clean_pub = pub_id if pub_id.startswith("pub-") else f"pub-{pub_id}"
+        return f"google.com, {clean_pub}, DIRECT, f08c47fec0942fa0\n"
+    return "# Configure ADMOB_PUBLISHER_ID or admob.publisher_id in ad_config.json\n"
+
+
+@app.get("/privacy", response_class=HTMLResponse)
+def get_privacy_policy():
+    return """<!DOCTYPE html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>MovieVerse Privacy Policy</title>
+<style>body{font-family:system-ui,-apple-system,sans-serif;background:#0b0f19;color:#e2e8f0;max-width:760px;margin:40px auto;padding:0 20px;line-height:1.6}h1,h2{color:#fff}a{color:#38bdf8}</style>
+</head>
+<body>
+<h1>MovieVerse Privacy Policy</h1>
+<p>Effective Date: 2026-12-14</p>
+<h2>1. Information We Collect</h2>
+<p>MovieVerse stores your local watchlist, playback resume progress, and preferences on your device. User-submitted title requests and broken-stream reports are stored on our server solely to improve catalog availability.</p>
+<h2>2. Advertising &amp; Consent (Google AdMob / UMP)</h2>
+<p>Our mobile and TV apps may use Google AdMob and Google's User Messaging Platform (UMP) to request GDPR/CCPA consent where required and to display ads on browse screens. AdMob may collect device advertising identifiers and diagnostic data in accordance with Google's Privacy Policy.</p>
+<h2>3. Contact</h2>
+<p>For privacy inquiries or removal requests, contact <a href="mailto:support@movieverse.click">support@movieverse.click</a>.</p>
+</body></html>"""
+
+
 @app.get("/api/ads/config")
 def get_ads_config():
     """Returns the master ad monetization config for web and mobile apps."""

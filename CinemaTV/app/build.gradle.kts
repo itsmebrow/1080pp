@@ -88,6 +88,8 @@ dependencies {
     implementation(libs.retrofit.converter.gson)
     implementation(libs.okhttp)
     implementation(libs.kotlinx.coroutines.android)
+    implementation(libs.play.services.ads)
+    implementation(libs.google.ump)
 
     debugImplementation(libs.androidx.compose.ui.tooling)
 }
