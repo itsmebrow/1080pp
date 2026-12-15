@@ -3531,6 +3531,25 @@ def _unified_search_service(q: str, page: int = 1, limit: int = 20, force_refres
     q_clean = _normalize_search_text(q)
     if not q_clean:
         return []
+    _typo_fixes = {
+        "driysham": "drishyam",
+        "dirshyam": "drishyam",
+        "drishym": "drishyam",
+        "drisyam": "drishyam",
+        "dhrishyam": "drishyam",
+        "dhamal": "dhamaal",
+        "avangers": "avengers",
+        "exorsist": "exorcist",
+        "exorscist": "exorcist",
+        "mitti de bawa": "mitti de baway",
+    }
+    q_fixed = q_clean
+    for bad, good in _typo_fixes.items():
+        if bad in q_fixed:
+            q_fixed = q_fixed.replace(bad, good)
+    if q_fixed != q_clean:
+        q_clean = q_fixed
+        q = q_fixed
     safe_limit = min(max(1, int(limit or 20)), 20)
     cache_key = f"search_v4:{q_clean}:{page}"
     if not force_refresh:
