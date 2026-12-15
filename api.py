@@ -445,7 +445,7 @@ async def report_crash(request: Request):
     return {"status": "ok"}
 
 
-USER_REQUESTS_FILE = os.path.join(BASE_DIR, "data", "user_requests.json")
+USER_REQUESTS_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "user_requests.json")
 
 
 def _load_user_requests() -> List[Dict[str, Any]]:
