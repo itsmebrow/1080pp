@@ -5569,7 +5569,6 @@ def search_online_subtitles(title: str = Query(..., min_length=1), year: Optiona
         "subtitles": results[:40]
     }
 
-@app.get("/api/feed")
 def _detect_region_profile(request: Request, country_override: Optional[str] = None) -> Dict[str, Any]:
     raw_cc = (
         country_override
@@ -5618,6 +5617,7 @@ def _detect_region_profile(request: Request, country_override: Optional[str] = N
     }
 
 
+@app.get("/api/feed")
 @app.get("/api/feed/home-curated")
 def get_home_curated(request: Request, response: Response, country: Optional[str] = None, _bust: Optional[str] = None):
     add_cache_headers(response, max_age=300, stale_while_revalidate=60)
