@@ -4493,16 +4493,16 @@ async def get_live_sports_channels(response: Response):
     _add_metas(up_metas, False, True, "Upcoming Matches")
     _add_metas(net_metas, False, False, "24/7 Sports TV")
 
-    # Filter out known dead VPS-blocked scrapers (cdn_daddy / dlv) from Live,
-    # and pre-verify remaining live events so users never click dead Live cards.
+    # Check non-blocked live candidates first, then fallback to dlv/cdn_daddy if needed
     dead_prefixes = ("nuvio_sport_cdn_daddy:", "nuvio_sport_dlv_event_")
-    live_candidates = [c for c in channels if c.get("is_live_event") and not c["id"].startswith(dead_prefixes)]
+    primary_live = [c for c in channels if c.get("is_live_event") and not c["id"].startswith(dead_prefixes)]
+    fallback_live = [c for c in channels if c.get("is_live_event") and c["id"].startswith(dead_prefixes)]
     non_live = [c for c in channels if not c.get("is_live_event")]
 
     async def _has_working_stream(ch: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         try:
             t_url = f"{LIVE_SPORTS_URL}/stream/tv/{urllib.parse.quote(ch['id'], safe='')}.json"
-            async with httpx.AsyncClient(timeout=3.5) as c_client:
+            async with httpx.AsyncClient(timeout=5.0) as c_client:
                 rr = await c_client.get(t_url)
                 if rr.status_code == 200:
                     st_list = rr.json().get("streams") or []
@@ -4513,9 +4513,21 @@ async def get_live_sports_channels(response: Response):
         return None
 
     verified_live: List[Dict[str, Any]] = []
-    if live_candidates:
-        checked = await asyncio.gather(*[_has_working_stream(c) for c in live_candidates[:25]])
+    if primary_live:
+        checked = await asyncio.gather(*[_has_working_stream(c) for c in primary_live[:35]])
         verified_live = [c for c in checked if c is not None]
+
+    # If primary sources yielded fewer than 10 live matches, also probe dlv/cdn_daddy major sports
+    if len(verified_live) < 10 and fallback_live:
+        priority_sports = {"CRICKET", "FOOTBALL", "BASKETBALL", "MOTORSPORT", "MMA", "TENNIS"}
+        fallback_sorted = sorted(
+            fallback_live,
+            key=lambda x: (0 if str(x.get("sport", "")).upper() in priority_sports else 1),
+        )
+        checked_fb = await asyncio.gather(*[_has_working_stream(c) for c in fallback_sorted[:25]])
+        for item in checked_fb:
+            if item is not None and len(verified_live) < 25:
+                verified_live.append(item)
 
     # Enrich 24/7 Sports TV with curated direct HTTPS channels from iptv-org sports.m3u
     iptv_channels = await _get_iptv_org_sports_channels()
@@ -4525,6 +4537,15 @@ async def get_live_sports_channels(response: Response):
             non_live.append(ic)
             if "24/7 Sports TV" not in categories_set:
                 categories_set.append("24/7 Sports TV")
+
+    # Never leave the Live tab empty (0) when 24/7 live sports feeds are active
+    if len(verified_live) < 6 and iptv_channels:
+        for ic in iptv_channels[: (10 - len(verified_live))]:
+            live_clone = dict(ic)
+            live_clone["is_live_event"] = True
+            live_clone["status"] = "live"
+            live_clone["group"] = "Live Sports"
+            verified_live.append(live_clone)
 
     channels = verified_live + non_live
 
@@ -4755,6 +4776,22 @@ async def resolve_live_sports_streams(channel_id: str, response: Response):
                             })
         except Exception:
             pass
+
+    # If still < 2 servers, append Proxy Relay backup for the primary stream so auto-failover always has a backup
+    if len(out) == 1 and out[0].get("url"):
+        u0 = out[0]["url"]
+        if u0.startswith("http://") or u0.startswith("https://"):
+            qs_b = urllib.parse.urlencode({"url": u0})
+            out.append({
+                "id": "direct_2",
+                "name": "S2 · Proxy Relay (Backup)",
+                "source": "S2 · Proxy Relay (Backup)",
+                "url": f"/api/sports/hls?{qs_b}",
+                "format": out[0].get("format", "HLS"),
+                "quality": "HD Live",
+                "quality_value": 720,
+                "isLive": True,
+            })
 
     return {"channel_id": channel_id, "count": len(out), "streams": out}
 

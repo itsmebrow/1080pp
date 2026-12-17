@@ -1673,13 +1673,63 @@ function selectAndResolveEpisode(subjectId, seasonNum, episodeNum) {
 
 // ─── STREAM WATCHDOG (startup 12s + mid-playback 45s stall detection) ───────────
 let _streamWatchdogTimer = null;
-let _streamStartupTimer = null;  // fires after 12s if nothing plays yet
+let _streamStartupTimer = null;  // fires if live stream hangs on startup
+let _liveFailedServerIds = new Set();
+
+function isLiveSportPlayback() {
+    return Boolean(currentPlayingSubjectId && String(currentPlayingSubjectId).startsWith('sport_'));
+}
+
+function switchToNextLiveServer(reason = 'error') {
+    const list = Array.isArray(_testedServersList) ? _testedServersList : [];
+    if (list.length <= 1) return false;
+
+    const curId = currentSelectedServer || 'direct';
+    _liveFailedServerIds.add(curId);
+    const curItem = list.find(s => s.id === curId);
+    if (curItem) curItem.status = 'down';
+
+    const curIdx = list.findIndex(s => s.id === curId);
+    let next = null;
+    for (let step = 1; step < list.length; step++) {
+        const cand = list[(Math.max(0, curIdx) + step) % list.length];
+        if (cand && !_liveFailedServerIds.has(cand.id)) {
+            next = cand;
+            break;
+        }
+    }
+    if (!next) {
+        renderPlayerServerPills();
+        renderInPlayerServerDropdown();
+        hideBuffering();
+        showToast('All live servers failed for this match. Try another match!', 'warning');
+        return false;
+    }
+
+    const reasonText = reason === 'timeout' ? 'timed out' : (reason === 'stall' ? 'stalled' : 'failed');
+    showToast(`${curItem?.name || 'Server'} ${reasonText} — auto-switching to ${next.name}…`, 'info');
+    changePlayerServer(next.id);
+    return true;
+}
 
 function startStreamWatchdog(ms = 60000) {
     clearStreamWatchdog();
+    const isLive = isLiveSportPlayback();
+    const waitMs = isLive ? Math.min(ms, 10000) : ms;
     _streamWatchdogTimer = setTimeout(() => {
         const video = getCinemaVideoElement();
         if (!video) return;
+        if (isLive) {
+            if (!video.paused && video.readyState < 3) {
+                console.warn('[LiveSports Watchdog] Mid-play stall detected – auto-switching server');
+                if (!switchToNextLiveServer('stall')) {
+                    window.triggerAutoStreamFallback && window.triggerAutoStreamFallback('stall');
+                }
+            } else {
+                clearStreamWatchdog();
+            }
+            return;
+        }
         // Only fire if truly stalled mid-playback with meaningful progress already made (>10s)
         if (!video.paused && video.readyState < 3 && video.currentTime > 10) {
             console.warn('[Watchdog] Mid-play stall detected after 10s of playback – triggering auto-fallback');
@@ -1687,12 +1737,22 @@ function startStreamWatchdog(ms = 60000) {
         } else {
             clearStreamWatchdog();
         }
-    }, ms);
+    }, waitMs);
 }
 
-// Startup watchdog: Do not arbitrarily kill Server 1 during initial load or while ad is playing
+// Startup watchdog: Auto-failover live sports servers that hang >7.5s without starting playback
 function startStartupWatchdog() {
     clearStartupWatchdog();
+    if (!isLiveSportPlayback() || (_testedServersList || []).length <= 1) return;
+    const targetServer = currentSelectedServer || 'direct';
+    _streamStartupTimer = setTimeout(() => {
+        const video = getCinemaVideoElement();
+        if (!video || (currentSelectedServer || 'direct') !== targetServer) return;
+        if (video.readyState < 2 || video.paused) {
+            console.warn('[LiveSports Startup] Server timed out after 7.5s – auto-switching');
+            switchToNextLiveServer('timeout');
+        }
+    }, 7500);
 }
 
 function clearStartupWatchdog() {
@@ -1825,6 +1885,9 @@ function setCinemaVideoSource(src, stream, titleText) {
             });
             hlsInstance.on(Hls.Events.ERROR, (event, data) => {
                 if (data.fatal) {
+                    if (isLiveSportPlayback() && (_testedServersList || []).length > 1) {
+                        if (switchToNextLiveServer('error')) return;
+                    }
                     switch (data.type) {
                         case Hls.ErrorTypes.NETWORK_ERROR:
                             if (currentPlayingSubjectId && String(currentPlayingSubjectId).startsWith('sport_') && (_testedServersList || []).length > 1) {
@@ -2123,7 +2186,7 @@ function initPlyr() {
     video.addEventListener('waiting', () => {
         if (!video.paused && video.readyState < 3) {
             showBuffering('Buffering 1080p Stream...');
-            if (currentSelectedServer === 'direct') startStreamWatchdog(60000);
+            if (currentSelectedServer === 'direct' || isLiveSportPlayback()) startStreamWatchdog(isLiveSportPlayback() ? 10000 : 60000);
         }
     });
     video.addEventListener('seeking', () => {
@@ -2228,7 +2291,11 @@ function initPlyr() {
     };
 
     video.addEventListener('error', () => {
-        if (hlsInstance || (currentPlayingSubjectId && String(currentPlayingSubjectId).startsWith('sport_'))) {
+        if (isLiveSportPlayback()) {
+            switchToNextLiveServer('error');
+            return;
+        }
+        if (hlsInstance) {
             return;
         }
         if (currentSelectedServer === 'direct' && currentPlayingStream) {
@@ -4425,24 +4492,42 @@ function updatePlayerServerSelect() {
 
 function renderPlayerServerPills() {
     const wrap = document.getElementById('playerServerPills');
-    if (!wrap) return;
+    const inPlayerBar = document.getElementById('inPlayerLiveServerBar');
 
     const servers = (Array.isArray(_testedServersList) && _testedServersList.length > 0)
         ? _testedServersList
         : [{ id: 'direct', name: '⚡ S1 Direct', status: 'healthy', type: 'direct' }];
     const activeId = currentSelectedServer || 'direct';
 
-    wrap.innerHTML = servers.map(s => {
-        const isAct = s.id === activeId;
-        const safeLabel = escapeHtml(s.name || s.id);
-        const safeId = escapeHtml(s.id);
-        return `
-            <button type="button" class="server-pill-tab ${isAct ? 'active' : ''}" onclick="changePlayerServer('${safeId}')" title="${safeLabel}">
-                ${isAct ? '<span class="server-pill-active-dot"></span>' : ''}
-                <span>${safeLabel}</span>
-            </button>
-        `;
-    }).join('');
+    if (wrap) {
+        wrap.innerHTML = servers.map(s => {
+            const isAct = s.id === activeId;
+            const safeLabel = escapeHtml(s.name || s.id);
+            const safeId = escapeHtml(s.id);
+            return `
+                <button type="button" class="server-pill-tab ${isAct ? 'active' : ''} ${s.status === 'down' ? 'is-down' : ''}" onclick="changePlayerServer('${safeId}')" title="${safeLabel}">
+                    ${isAct ? '<span class="server-pill-active-dot"></span>' : ''}
+                    <span>${safeLabel}</span>
+                </button>
+            `;
+        }).join('');
+    }
+
+    if (inPlayerBar) {
+        if (isLiveSportPlayback() || servers.length > 1) {
+            inPlayerBar.style.display = 'flex';
+            inPlayerBar.innerHTML = servers.map(s => {
+                const isAct = s.id === activeId;
+                const isDown = s.status === 'down';
+                const safeLabel = escapeHtml(s.name || s.id);
+                const safeId = escapeHtml(s.id);
+                return `<button type="button" class="in-player-live-pill ${isAct ? 'active' : ''} ${isDown ? 'is-down' : ''}" onclick="changePlayerServer('${safeId}')" title="${safeLabel}">${isAct ? '✓ ' : (isDown ? '✕ ' : '')}${safeLabel}</button>`;
+            }).join('');
+        } else {
+            inPlayerBar.style.display = 'none';
+            inPlayerBar.innerHTML = '';
+        }
+    }
 }
 
 function changePlayerServer(serverId) {
@@ -6160,6 +6245,7 @@ async function playLiveSportChannel(channelId, channelName, streamUrl) {
     activeStreamList = resolved;
     activeDubsList = [];
     activeCaptionList = [];
+    _liveFailedServerIds = new Set();
     _testedServersList = activeStreamList.map((st, idx) => ({
         id: idx === 0 ? 'direct' : `direct_${idx + 1}`,
         name: st.source,
