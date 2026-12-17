@@ -58,6 +58,7 @@ import com.cinematv.app.ui.screens.DetailScreen
 import com.cinematv.app.ui.screens.HomeScreen
 import com.cinematv.app.ui.screens.PlayerScreen
 import com.cinematv.app.ui.screens.SearchScreen
+import com.cinematv.app.ui.screens.SportsScreen
 import com.cinematv.app.ui.screens.WatchlistScreen
 import com.cinematv.app.ui.theme.CinemaColors
 import com.cinematv.app.ui.theme.CinemaTVTheme
@@ -196,6 +197,26 @@ private fun CinemaTvAppRoot(factory: CinemaViewModelFactory) {
                     WatchlistScreen(
                         viewModel = vm,
                         onItemClick = navigateToDetail,
+                        contentFocusRequester = contentFocusRequester,
+                    )
+                }
+
+                composable(TopDestination.Sports.route) {
+                    val repo = (context.applicationContext as CinemaTvApplication).repository
+                    SportsScreen(
+                        repository = repo,
+                        onPlaySport = { ch ->
+                            navigateToPlayer(
+                                "sport_${ch.id}",
+                                ch.name,
+                                ch.logo1.ifBlank { ch.poster },
+                                "Live Sports",
+                                0,
+                                0,
+                                null,
+                                0L,
+                            )
+                        },
                         contentFocusRequester = contentFocusRequester,
                     )
                 }

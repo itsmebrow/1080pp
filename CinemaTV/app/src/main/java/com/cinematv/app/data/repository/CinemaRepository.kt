@@ -265,12 +265,39 @@ class CinemaRepository(
         detail to similar
     }
 
+    suspend fun getSportsChannels(): List<com.cinematv.app.data.model.SportChannelDto> {
+        return runCatching { api.getSportsChannels().channels }.getOrDefault(emptyList())
+    }
+
     suspend fun getPlayback(
         subjectId: String,
         season: Int = 0,
         episode: Int = 0,
         detailPath: String? = null
     ): PlaybackBundle = coroutineScope {
+        if (subjectId.startsWith("sport_")) {
+            val cleanId = subjectId.removePrefix("sport_")
+            val spResp = runCatching { api.resolveSportsStreams(cleanId) }.getOrNull()
+            val streams = spResp?.streams.orEmpty().mapNotNull { s ->
+                val rawUrl = s.url.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                val fullUrl = if (rawUrl.startsWith("http")) rawUrl else "${CinemaApiService.BASE_URL.trimEnd('/')}$rawUrl"
+                StreamOption(
+                    url = fullUrl,
+                    quality = s.name.ifBlank { s.quality },
+                    format = s.format,
+                    sizeMb = 0.0,
+                    codec = "h264",
+                    referer = CinemaApiService.BASE_URL
+                )
+            }
+            return@coroutineScope PlaybackBundle(
+                title = "Live Sports",
+                streams = streams,
+                subtitles = emptyList(),
+                resolvedLanguage = "Live"
+            )
+        }
+
         val streamDef = async { api.getStreams(subjectId, season, episode, detailPath) }
         val capDef = async { runCatching { api.getCaptions(subjectId, season, episode) }.getOrNull() }
 

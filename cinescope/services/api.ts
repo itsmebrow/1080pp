@@ -241,3 +241,31 @@ export async function submitUserRequest(payload: {
   return res.json();
 }
 
+export interface SportChannel {
+  id: string;
+  name: string;
+  group: string;
+  sport?: string;
+  status?: 'live' | 'upcoming' | 'channel';
+  team1?: string;
+  team2?: string;
+  logo1?: string;
+  logo2?: string;
+  league?: string;
+  league_logo?: string;
+  match_time?: string;
+  poster?: string;
+  stream_url: string;
+}
+
+export async function getSportsChannels(): Promise<{ available: boolean; channels: SportChannel[]; categories: string[] }> {
+  const res = await fetch(`${BASE}/api/sports/channels`);
+  return res.json();
+}
+
+export async function resolveSportStreams(channelId: string): Promise<{ streams: any[] }> {
+  const cleanId = channelId.replace(/^sport_/, '');
+  const res = await fetch(`${BASE}/api/sports/resolve/${encodeURIComponent(cleanId)}`);
+  return res.json();
+}
+

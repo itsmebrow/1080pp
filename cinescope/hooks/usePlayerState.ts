@@ -2,7 +2,7 @@ import { useEffect, useState, useRef, useCallback } from 'react';
 import { Animated, Alert } from 'react-native';
 import * as ScreenOrientation from 'expo-screen-orientation';
 import { useNavigation, useRoute } from '@react-navigation/native';
-import { api, StreamData, StreamSource } from '../services/api';
+import { api, BASE, resolveSportStreams, StreamData, StreamSource } from '../services/api';
 import { WatchProgressService } from '../services/watchProgress';
 
 export type BottomSheetType = 'none' | 'audio' | 'quality' | 'speed' | 'episodes' | 'servers' | 'subtitles';
@@ -274,6 +274,40 @@ export function usePlayerState() {
     }
 
     try {
+      if (subjectId.startsWith('sport_')) {
+        const spRes = await resolveSportStreams(subjectId);
+        if (loadTokenRef.current !== token) return;
+        const rawList = Array.isArray(spRes?.streams) ? spRes.streams : [];
+        const mapped: StreamSource[] = rawList
+          .filter((s: any) => s && s.url)
+          .map((s: any) => ({
+            source: s.name || s.source || 'Live HD',
+            format: s.format || 'HLS',
+            quality: s.quality || 'HD Live',
+            quality_value: s.quality_value || 1080,
+            url: String(s.url).startsWith('http') ? s.url : `${BASE}${s.url}`,
+            size_mb: 0,
+            headers: {},
+          }));
+        if (mapped.length === 0) {
+          setError('No live stream available for this match right now.');
+          setLoading(false);
+          setIsBuffering(false);
+          return;
+        }
+        setStreamData({
+          subject_id: subjectId,
+          title,
+          streams: mapped,
+          dubs: [],
+          captions: [],
+        } as any);
+        setActiveStream(mapped[0]);
+        setSelectedServer(mapped[0].source || 'S1');
+        setLoading(false);
+        return;
+      }
+
       const data = await api.streams(subjectId, se, ep, detailPath, bust);
       if (loadTokenRef.current !== token) return; // stale — discard
       setStreamData(data);

@@ -300,7 +300,7 @@ class PlayerViewModel(private val repository: CinemaRepository) : ViewModel() {
                     activeStream = best,
                     subtitles = bundle.subtitles,
                     activeSubtitle = defaultSub,
-                    useProxy = !best.url.contains("/api/torrent/stream/"),
+                    useProxy = !best.url.contains("/api/torrent/stream/") && !best.url.contains("/api/sports/"),
                     resolvedLanguage = bundle.resolvedLanguage
                 )
                 viewModelScope.launch {

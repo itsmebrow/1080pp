@@ -38,6 +38,7 @@ import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.LiveTv
 import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
@@ -92,6 +93,7 @@ enum class TopDestination(val route: String, val label: String, val icon: ImageV
     Search("search", "Search", Icons.Rounded.Search),
     Movies("movies", "Movies", Icons.Rounded.Movie),
     Series("series", "TV Shows", Icons.Rounded.Tv),
+    Sports("sports", "Sports", Icons.Rounded.LiveTv),
     Watchlist("watchlist", "My List", Icons.Rounded.Bookmark),
 }
 
@@ -106,6 +108,7 @@ fun CinemaTopBar(
         TopDestination.Home,
         TopDestination.Movies,
         TopDestination.Series,
+        TopDestination.Sports,
         TopDestination.Watchlist
     )
 

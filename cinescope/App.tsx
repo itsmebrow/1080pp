@@ -16,6 +16,7 @@ import HomeScreen from './screens/HomeScreen';
 import SearchScreen from './screens/SearchScreen';
 import DownloadsScreen from './screens/DownloadsScreen';
 import WatchlistScreen from './screens/WatchlistScreen';
+import LiveSportsScreen from './screens/LiveSportsScreen';
 import SettingsScreen from './screens/SettingsScreen';
 import DetailScreen from './screens/DetailScreen';
 import PlayerScreen from './screens/PlayerScreen';
@@ -50,6 +51,7 @@ const TAB_ICONS: Record<
 > = {
   Home:      { icon: 'home-outline',      activeIcon: 'home' },
   Search:    { icon: 'search-outline',    activeIcon: 'search' },
+  Sports:    { icon: 'football-outline',  activeIcon: 'football' },
   Downloads: { icon: 'download-outline',  activeIcon: 'download' },
   Watchlist: { icon: 'bookmark-outline',  activeIcon: 'bookmark' },
   Settings:  { icon: 'settings-outline',  activeIcon: 'settings' },
@@ -109,6 +111,11 @@ function MainTabs() {
         name="Search"
         component={SearchScreen}
         options={{ tabBarLabel: 'Search' }}
+      />
+      <Tab.Screen
+        name="Sports"
+        component={LiveSportsScreen}
+        options={{ tabBarLabel: 'Sports' }}
       />
       <Tab.Screen
         name="Downloads"

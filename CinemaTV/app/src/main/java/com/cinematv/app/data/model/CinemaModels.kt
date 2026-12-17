@@ -264,3 +264,42 @@ data class TvVersionDto(
     val changelog: String = "",
     @SerializedName("force_update") val forceUpdate: Boolean = false
 )
+
+data class SportChannelDto(
+    val id: String = "",
+    val name: String = "",
+    val group: String = "",
+    val sport: String = "",
+    val status: String = "live",
+    val team1: String = "",
+    val team2: String = "",
+    val logo1: String = "",
+    val logo2: String = "",
+    val league: String = "",
+    @SerializedName("league_logo") val leagueLogo: String = "",
+    @SerializedName("match_time") val matchTime: String = "",
+    val poster: String = "",
+    @SerializedName("stream_url") val streamUrl: String = ""
+)
+
+data class SportChannelsResponseDto(
+    val available: Boolean = false,
+    val count: Int = 0,
+    val channels: List<SportChannelDto> = emptyList()
+)
+
+data class SportResolvedStreamDto(
+    val id: String = "",
+    val name: String = "",
+    val source: String = "",
+    val url: String = "",
+    val format: String = "HLS",
+    val quality: String = "HD Live",
+    @SerializedName("quality_value") val qualityValue: Int = 1080
+)
+
+data class SportResolveResponseDto(
+    @SerializedName("channel_id") val channelId: String = "",
+    val count: Int = 0,
+    val streams: List<SportResolvedStreamDto> = emptyList()
+)

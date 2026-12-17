@@ -7,6 +7,8 @@ import com.cinematv.app.data.model.DetailResponseDto
 import com.cinematv.app.data.model.EpisodesResponseDto
 import com.cinematv.app.data.model.FeedResponseDto
 import com.cinematv.app.data.model.SearchResponseDto
+import com.cinematv.app.data.model.SportChannelsResponseDto
+import com.cinematv.app.data.model.SportResolveResponseDto
 import com.cinematv.app.data.model.StreamResponseDto
 import okhttp3.OkHttpClient
 import retrofit2.Retrofit
@@ -55,6 +57,12 @@ interface CinemaApiService {
 
     @POST("api/requests/submit")
     suspend fun submitUserRequest(@Body payload: Map<String, Any>): Map<String, Any>
+
+    @GET("api/sports/channels")
+    suspend fun getSportsChannels(): SportChannelsResponseDto
+
+    @GET("api/sports/resolve/{channelId}")
+    suspend fun resolveSportsStreams(@Path("channelId") channelId: String): SportResolveResponseDto
 
     companion object {
         const val BASE_URL = "https://movieverse.click/"
