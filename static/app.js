@@ -5994,8 +5994,9 @@ function renderLiveSportsGrid() {
         const cached = _sportsPreviewCache.get(String(ch.id));
         const imgSrc = (cached && (Date.now() - cached.ts) < 180000) ? cached.url : (ch.logo || ch.poster || '');
         const subText = ch.match || ch.group;
+        const isNuvioPoster = String(imgSrc).includes('/api/sports/asset/');
         return `
-        <div class="sport-card" data-sport-id="${escapeHtml(ch.id)}" data-sport-stream="${escapeHtml(ch.stream_url)}" style="cursor:pointer;" onclick="playLiveSportChannel('${escapeHtml(ch.id)}', '${escapeHtml(ch.name.replace(/'/g, "\\'"))}', '${escapeHtml(ch.stream_url)}')">
+        <div class="sport-card" data-sport-id="${escapeHtml(ch.id)}" ${isNuvioPoster ? '' : `data-sport-stream="${escapeHtml(ch.stream_url)}"`} style="cursor:pointer;" onclick="playLiveSportChannel('${escapeHtml(ch.id)}', '${escapeHtml(ch.name.replace(/'/g, "\\'"))}', '${escapeHtml(ch.stream_url)}')">
             <div class="sport-card-banner" style="background:${vis.bg};padding:0;">
                 ${imgSrc
                     ? `<img class="sport-banner-img" src="${escapeHtml(imgSrc)}" alt="${escapeHtml(ch.name)}" loading="lazy" style="width:100%;height:100%;object-fit:cover;" onerror="this.outerHTML='<span style=&quot;font-size:38px;&quot;>${vis.icon}</span>'">`
@@ -6013,7 +6014,7 @@ function renderLiveSportsGrid() {
     _scheduleSportsPreviews();
 }
 
-function playLiveSportChannel(channelId, channelName, streamUrl) {
+async function playLiveSportChannel(channelId, channelName, streamUrl) {
     _stopSportsPreviews();
     window._failedStreamUrls = new Set();
     window._triedTier2Fallback = true;
@@ -6021,22 +6022,37 @@ function playLiveSportChannel(channelId, channelName, streamUrl) {
     currentSeason = 0;
     currentEpisode = 0;
     const chObj = (_liveSportsChannels || []).find(c => String(c.id) === String(channelId));
-    const srvList = (chObj && Array.isArray(chObj.servers) && chObj.servers.length > 0)
-        ? chObj.servers
-        : [{ id: 'direct', name: `S1 · ${channelName}`, stream_url: streamUrl }];
+    activeMediaMeta = { title: channelName, type: 'Live Sports', subject_type: 1, cover: (chObj && (chObj.poster || chObj.logo)) || null };
+    showBuffering('Finding fastest HD streams…');
 
-    activeStreamList = srvList.map((srv, idx) => ({
-        source: srv.name || `Server ${idx + 1}`,
-        format: 'HLS',
-        quality: 'HD Live',
-        quality_value: 1080,
-        url: srv.stream_url,
-        isLive: true,
-        headers: {},
-    }));
+    let resolved = [];
+    if (String(streamUrl || '').includes('/api/sports/resolve/')) {
+        try {
+            const res = await fetch(streamUrl).then(r => r.json());
+            resolved = Array.isArray(res.streams) ? res.streams : [];
+        } catch (e) {
+            console.warn('[LiveSports] resolve failed:', e);
+        }
+    }
+
+    if (resolved.length > 0) {
+        activeStreamList = resolved;
+    } else {
+        const srvList = (chObj && Array.isArray(chObj.servers) && chObj.servers.length > 0)
+            ? chObj.servers
+            : [{ id: 'direct', name: `S1 · ${channelName}`, stream_url: streamUrl }];
+        activeStreamList = srvList.map((srv, idx) => ({
+            source: srv.name || `Server ${idx + 1}`,
+            format: 'HLS',
+            quality: 'HD Live',
+            quality_value: 1080,
+            url: srv.stream_url,
+            isLive: true,
+            headers: {},
+        }));
+    }
     activeDubsList = [];
     activeCaptionList = [];
-    activeMediaMeta = { title: channelName, type: 'Live Sports', subject_type: 1, cover: (chObj && (chObj.poster || chObj.logo)) || null };
     _testedServersList = activeStreamList.map((st, idx) => ({
         id: idx === 0 ? 'direct' : `direct_${idx + 1}`,
         name: st.source,

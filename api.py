@@ -4272,27 +4272,41 @@ async def probe_stream_servers(
 
 
 TORRENT_BRIDGE_URL = os.getenv("TORRENT_BRIDGE_URL", "http://127.0.0.1:4001")
-LIVE_SPORTS_URL = os.getenv("LIVE_SPORTS_URL", "http://127.0.0.1:8765").rstrip("/")
+LIVE_SPORTS_URL = os.getenv("LIVE_SPORTS_URL", "http://127.0.0.1:7000").rstrip("/")
 
 
-def _rewrite_sports_m3u8(text: str) -> str:
-    text = text.replace(f"{LIVE_SPORTS_URL}/proxy/", "/api/sports/proxy/")
+def _rewrite_sports_m3u8(text: str, base_upstream_url: str = "") -> str:
+    text = text.replace(f"{LIVE_SPORTS_URL}/", "/api/sports/nuvio/")
+    text = text.replace('"/api/hlschunk', '"/api/sports/nuvio/api/hlschunk')
+    text = text.replace('"/api/fastmp4', '"/api/sports/nuvio/api/fastmp4')
+    text = text.replace('"/api/mp4proxy', '"/api/sports/nuvio/api/mp4proxy')
     text = text.replace('"/proxy/', '"/api/sports/proxy/')
     text = text.replace("'/proxy/", "'/api/sports/proxy/")
     lines = []
     for line in text.splitlines():
-        if line.startswith("/proxy/"):
-            lines.append("/api/sports" + line)
+        s = line.strip()
+        if s and not s.startswith("#"):
+            if s.startswith("/api/hlschunk") or s.startswith("/api/fastmp4") or s.startswith("/api/mp4proxy") or s.startswith("/hls/"):
+                lines.append("/api/sports/nuvio" + s)
+            elif s.startswith("/proxy/"):
+                lines.append("/api/sports" + s)
+            elif base_upstream_url and (s.startswith("http://") or s.startswith("https://")):
+                lines.append(f"/api/sports/hls?url={urllib.parse.quote(s, safe='')}")
+            elif base_upstream_url and not s.startswith("/"):
+                abs_u = urllib.parse.urljoin(base_upstream_url, s)
+                lines.append(f"/api/sports/hls?url={urllib.parse.quote(abs_u, safe='')}")
+            else:
+                lines.append(line)
         else:
             lines.append(line)
     return "\n".join(lines) + ("\n" if text.endswith("\n") else "")
 
 
-async def _proxy_sports_upstream(request: Request, target_url: str):
-    fwd_headers = {}
+async def _proxy_sports_upstream(request: Request, target_url: str, extra_headers: Optional[Dict[str, str]] = None, rewrite_external: bool = False):
+    fwd_headers = dict(extra_headers or {})
     if request.headers.get("range"):
         fwd_headers["Range"] = request.headers["range"]
-    if request.headers.get("user-agent"):
+    if request.headers.get("user-agent") and "User-Agent" not in fwd_headers:
         fwd_headers["User-Agent"] = request.headers["user-agent"]
 
     client = get_stream_proxy_client()
@@ -4309,7 +4323,10 @@ async def _proxy_sports_upstream(request: Request, target_url: str):
             body_bytes = await upstream.aread()
         finally:
             await upstream.aclose()
-        rewritten = _rewrite_sports_m3u8(body_bytes.decode("utf-8", errors="replace"))
+        rewritten = _rewrite_sports_m3u8(
+            body_bytes.decode("utf-8", errors="replace"),
+            base_upstream_url=str(upstream.url) if rewrite_external else "",
+        )
         return Response(
             content=rewritten,
             status_code=200,
@@ -4333,121 +4350,182 @@ async def _proxy_sports_upstream(request: Request, target_url: str):
     return StreamingResponse(_iter(), status_code=upstream.status_code, media_type=media_type, headers=resp_headers)
 
 
+def _rewrite_nuvio_poster(raw_poster: Optional[str]) -> str:
+    p = str(raw_poster or "").strip()
+    if not p:
+        return ""
+    if p.startswith(LIVE_SPORTS_URL):
+        p = p[len(LIVE_SPORTS_URL):]
+    if p.startswith("/"):
+        return f"/api/sports/asset{p}"
+    return p
+
+
 @app.get("/api/sports/channels")
 async def get_live_sports_channels(response: Response):
     response.headers["Cache-Control"] = "no-store"
+    cached = app_cache.get("sports:nuvio_catalog_v1")
+    if isinstance(cached, dict):
+        return cached
+
     try:
-        async with httpx.AsyncClient(timeout=8.0) as client:
-            r = await client.get(f"{LIVE_SPORTS_URL}/api/channels")
-            if r.status_code != 200:
-                return {"available": False, "channels": [], "categories": [], "error": f"HTTP {r.status_code}"}
-            raw = r.json()
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            r_live, r_up, r_net = await asyncio.gather(
+                client.get(f"{LIVE_SPORTS_URL}/catalog/tv/nuvio_sports_live.json"),
+                client.get(f"{LIVE_SPORTS_URL}/catalog/tv/nuvio_sports_upcoming.json"),
+                client.get(f"{LIVE_SPORTS_URL}/catalog/tv/nuvio_sports_networks.json"),
+                return_exceptions=True,
+            )
     except Exception as exc:
         return {"available": False, "channels": [], "categories": [], "error": str(exc)}
 
-    raw_list = raw if isinstance(raw, list) else (raw.get("channels") or raw.get("items") or [])
-    channels = []
-    categories_set = []
-    for ch in raw_list:
-        if not isinstance(ch, dict):
-            continue
-        alive = ch.get("alive")
-        status_str = str(ch.get("status") or "").lower()
-        if alive is False or status_str in ("dead", "offline", "down"):
-            continue
-        cid = str(ch.get("id") or ch.get("channel_id") or ch.get("slug") or "").strip()
-        name = str(ch.get("name") or ch.get("title") or cid).strip()
-        if not cid or not name:
-            continue
-        group = str(ch.get("group") or ch.get("category") or ch.get("genre") or "Sports").strip()
-        if group not in categories_set:
-            categories_set.append(group)
-        raw_logo = ch.get("logo") or ch.get("poster") or ""
-        if raw_logo and raw_logo.startswith("/"):
-            raw_logo = f"/api/sports{raw_logo}" if raw_logo.startswith("/poster/") else ""
-        poster_url = raw_logo or f"/api/sports/poster/{urllib.parse.quote(name, safe='')}.svg"
-        match_info = str(ch.get("event") or ch.get("match") or ch.get("program") or ch.get("now_playing") or ch.get("description") or "").strip()
-        channels.append({
-            "id": cid,
-            "name": name,
-            "group": group,
-            "match": match_info,
-            "logo": raw_logo,
-            "poster": poster_url,
-            "is_live_event": group.lower().startswith("live:"),
-            "stream_url": f"/api/sports/stream/{urllib.parse.quote(cid, safe='')}",
-        })
+    def _parse_metas(resp_obj) -> List[Dict[str, Any]]:
+        if isinstance(resp_obj, Exception) or getattr(resp_obj, "status_code", 0) != 200:
+            return []
+        try:
+            return resp_obj.json().get("metas") or []
+        except Exception:
+            return []
 
-    # Build Sportzfy/Cricfy-style multi-server failover list per channel (up to 4 servers)
-    # Only group true alternate streams: same match for "A vs B" events, or same broadcaster/sport for 24/7 channels.
-    def _sport_bucket(ch_obj: Dict[str, Any]) -> str:
-        t = f"{ch_obj['name']} {ch_obj['group']}".lower()
-        if any(k in t for k in ("cricket", "willow", "ipl", "ilt", "psl", "dd sports")):
-            return "cricket"
-        if any(k in t for k in ("soccer", "football", "premier", "liga", "serie", "bundesliga", "isl", "bein", "telemundo", "saudi", "egypt")):
-            return "soccer"
-        if any(k in t for k in ("ufc", "wwe", "fight", "boxing", "combate", "mma")):
-            return "fighting"
-        if any(k in t for k in ("nba", "basket")):
-            return "nba"
-        if any(k in t for k in ("f1", "motor", "nascar", "motogp")):
-            return "motorsport"
-        if any(k in t for k in ("tennis", "atp", "wta")):
-            return "tennis"
-        return ch_obj["group"].lower()
+    live_metas = _parse_metas(r_live)
+    up_metas = _parse_metas(r_up)
+    net_metas = _parse_metas(r_net)
+    if not (live_metas or up_metas or net_metas):
+        return {"available": False, "channels": [], "categories": [], "error": "Nuvio Live Sports returned empty catalog"}
 
-    def _match_key(name: str) -> str:
-        low = re.sub(r'\([^)]*\)', ' ', name.lower())
-        if " vs " not in low:
-            return ""
-        parts = [re.sub(r'[^a-z0-9]+', ' ', p).strip() for p in low.split(" vs ", 1)]
-        if len(parts) == 2 and parts[0] and parts[1]:
-            return "|".join(sorted(parts))
-        return ""
+    channels: List[Dict[str, Any]] = []
+    seen_ids = set()
+    categories_set: List[str] = []
 
-    match_pools: Dict[str, List[Dict[str, Any]]] = {}
-    bucket_pools: Dict[str, List[Dict[str, Any]]] = {}
-    for ch_obj in channels:
-        mk = _match_key(ch_obj["name"])
-        if mk:
-            match_pools.setdefault(mk, []).append(ch_obj)
-        else:
-            b = _sport_bucket(ch_obj)
-            bucket_pools.setdefault(b, []).append(ch_obj)
-
-    for ch_obj in channels:
-        srvs = [{"id": "direct", "name": f"S1 · {ch_obj['name'][:24]}", "stream_url": ch_obj["stream_url"]}]
-        mk = _match_key(ch_obj["name"])
-        if mk:
-            alts = [alt for alt in (match_pools.get(mk) or []) if alt["id"] != ch_obj["id"]]
-        else:
-            b = _sport_bucket(ch_obj)
-            pool = bucket_pools.get(b) or []
-            base_tok = re.sub(r'[^a-z0-9]+', ' ', ch_obj["name"].lower()).strip().split()[:2]
-            same_family = [
-                alt for alt in pool
-                if alt["id"] != ch_obj["id"] and base_tok and base_tok[0] in alt["name"].lower()
-            ]
-            others = [alt for alt in pool if alt["id"] != ch_obj["id"] and alt not in same_family]
-            alts = same_family + others
-
-        for idx, alt in enumerate(alts[:3], start=2):
-            srvs.append({
-                "id": f"direct_{idx}",
-                "name": f"S{idx} · {alt['name'][:24]}",
-                "stream_url": alt["stream_url"],
+    def _add_metas(metas: List[Dict[str, Any]], is_live: bool, default_group: str):
+        for m in metas:
+            if not isinstance(m, dict):
+                continue
+            mid = str(m.get("id") or "").strip()
+            name = str(m.get("name") or "").strip()
+            if not mid or not name or mid in seen_ids:
+                continue
+            seen_ids.add(mid)
+            genres = m.get("genres") or []
+            sport_genre = str(genres[0]).strip() if genres else default_group
+            group = f"Live: {sport_genre}" if is_live else default_group
+            if group not in categories_set:
+                categories_set.append(group)
+            poster_url = _rewrite_nuvio_poster(m.get("poster") or m.get("background") or m.get("logo"))
+            desc = str(m.get("releaseInfo") or m.get("description") or sport_genre).strip()
+            channels.append({
+                "id": mid,
+                "name": name,
+                "group": group,
+                "match": desc[:90],
+                "logo": poster_url,
+                "poster": poster_url,
+                "is_live_event": is_live,
+                "stream_url": f"/api/sports/resolve/{urllib.parse.quote(mid, safe='')}",
+                "servers": [{"id": "direct", "name": "S1 · Auto Best HD", "stream_url": f"/api/sports/resolve/{urllib.parse.quote(mid, safe='')}"}],
             })
-        ch_obj["servers"] = srvs
 
-    # Show active Live Events first, then 24/7 channels
-    channels.sort(key=lambda c: (0 if c["is_live_event"] else 1, c["name"].lower()))
+    _add_metas(live_metas, True, "Live Sports")
+    _add_metas(net_metas, False, "24/7 Sports TV")
+    _add_metas(up_metas, False, "Upcoming Matches")
 
-    return {
+    res = {
         "available": True,
+        "provider": "nuvio-live-sports",
         "count": len(channels),
         "categories": categories_set,
         "channels": channels,
     }
+    app_cache.set("sports:nuvio_catalog_v1", res, ttl=30)
+    return res
+
+
+@app.get("/api/sports/resolve/{channel_id}")
+async def resolve_live_sports_streams(channel_id: str, response: Response):
+    response.headers["Cache-Control"] = "no-store"
+    target = f"{LIVE_SPORTS_URL}/stream/tv/{urllib.parse.quote(channel_id, safe='')}.json"
+    try:
+        async with httpx.AsyncClient(timeout=18.0) as client:
+            r = await client.get(target)
+            if r.status_code != 200:
+                return {"streams": [], "error": f"HTTP {r.status_code}"}
+            raw_streams = r.json().get("streams") or []
+    except Exception as exc:
+        return {"streams": [], "error": str(exc)}
+
+    out = []
+    for idx, st in enumerate(raw_streams):
+        if not isinstance(st, dict):
+            continue
+        raw_url = str(st.get("url") or "").strip()
+        if not raw_url:
+            continue
+        if raw_url.startswith(LIVE_SPORTS_URL):
+            rel = raw_url[len(LIVE_SPORTS_URL):]
+            play_url = f"/api/sports/nuvio{rel}"
+        elif raw_url.startswith("/"):
+            play_url = f"/api/sports/nuvio{raw_url}"
+        else:
+            bh = st.get("behaviorHints") or {}
+            req_hdrs = (bh.get("proxyHeaders") or {}).get("request") or {}
+            ref = req_hdrs.get("Referer") or req_hdrs.get("referer") or ""
+            ua = req_hdrs.get("User-Agent") or req_hdrs.get("user-agent") or ""
+            qs = urllib.parse.urlencode({"url": raw_url, "ref": ref, "ua": ua})
+            play_url = f"/api/sports/hls?{qs}"
+
+        title = str(st.get("title") or st.get("name") or f"Server {idx + 1}").replace("\n", " · ").strip()
+        is_mp4 = ".mp4" in raw_url.lower() or "fastmp4" in raw_url.lower() or "mp4proxy" in raw_url.lower()
+        out.append({
+            "id": "direct" if idx == 0 else f"direct_{idx + 1}",
+            "name": f"S{idx + 1} · {title[:36]}",
+            "source": f"S{idx + 1} · {title[:36]}",
+            "url": play_url,
+            "format": "MP4" if is_mp4 else "HLS",
+            "quality": "1080p Live" if "1080" in title else ("720p Live" if "720" in title else "HD Live"),
+            "quality_value": 1080 if "1080" in title else (720 if "720" in title else 1080),
+            "isLive": True,
+        })
+        if len(out) >= 6:
+            break
+
+    return {"channel_id": channel_id, "count": len(out), "streams": out}
+
+
+@app.get("/api/sports/hls")
+async def proxy_live_sports_hls(request: Request, url: str = Query(...), ref: str = "", ua: str = ""):
+    if not is_safe_proxy_url(url):
+        raise HTTPException(status_code=400, detail="Unsafe URL")
+    hdrs: Dict[str, str] = {}
+    if ref:
+        hdrs["Referer"] = ref
+    if ua:
+        hdrs["User-Agent"] = ua
+    return await _proxy_sports_upstream(request, url, extra_headers=hdrs, rewrite_external=True)
+
+
+@app.get("/api/sports/nuvio/{subpath:path}")
+async def proxy_nuvio_sports_path(request: Request, subpath: str):
+    qs = f"?{request.url.query}" if request.url.query else ""
+    target = f"{LIVE_SPORTS_URL}/{subpath.lstrip('/')}{qs}"
+    return await _proxy_sports_upstream(request, target)
+
+
+@app.get("/api/sports/asset/{subpath:path}")
+async def proxy_nuvio_sports_asset(request: Request, subpath: str):
+    qs = f"?{request.url.query}" if request.url.query else ""
+    target = f"{LIVE_SPORTS_URL}/{subpath.lstrip('/')}{qs}"
+    try:
+        async with httpx.AsyncClient(timeout=8.0, follow_redirects=True) as client:
+            r = await client.get(target)
+            if r.status_code == 200:
+                return Response(
+                    content=r.content,
+                    media_type=r.headers.get("content-type") or "image/png",
+                    headers={"Cache-Control": "public, max-age=300", "Access-Control-Allow-Origin": "*"},
+                )
+    except Exception:
+        pass
+    raise HTTPException(status_code=404, detail="Asset not found")
 
 
 @app.get("/api/sports/stream/{channel_id}")
