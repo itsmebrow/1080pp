@@ -1738,7 +1738,7 @@ function startStreamWatchdog(ms = 60000) {
     }, waitMs);
 }
 
-// Startup watchdog: Only auto-failover if manifest/stream never even connects (readyState === 0) after 18s
+// Startup watchdog: Only auto-failover if manifest/stream never even connects (readyState === 0) after 28s
 function startStartupWatchdog() {
     clearStartupWatchdog();
     if (!isLiveSportPlayback() || (_testedServersList || []).length <= 1) return;
@@ -1747,10 +1747,10 @@ function startStartupWatchdog() {
         const video = getCinemaVideoElement();
         if (!video || (currentSelectedServer || 'direct') !== targetServer) return;
         if (video.readyState === 0 && !video.paused) {
-            console.warn('[LiveSports Startup] Stream never connected after 18s – auto-switching');
+            console.warn('[LiveSports Startup] Stream never connected after 28s – auto-switching');
             switchToNextLiveServer('timeout');
         }
-    }, 18000);
+    }, 28000);
 }
 
 function clearStartupWatchdog() {
@@ -1826,8 +1826,8 @@ function setCinemaVideoSource(src, stream, titleText) {
                 liveSyncDurationCount: 3,
                 liveMaxLatencyDurationCount: 8,
                 manifestLoadingTimeOut: 25000,
-                manifestLoadingMaxRetry: 4,
-                manifestLoadingRetryDelay: 1200,
+                manifestLoadingMaxRetry: 6,
+                manifestLoadingRetryDelay: 2000,
                 levelLoadingTimeOut: 25000,
                 fragLoadingTimeOut: 45000,
                 fragLoadingMaxRetry: 4,
@@ -4794,9 +4794,19 @@ function playInCinemaModal(encodedStream, seekToTime = 0, fallbackServer = null)
         return;
     }
 
-    // Playing direct stream
+    // Playing direct stream (UI sync only; tryDirectThenProxy below loads the source once)
     currentSelectedServer = 'direct';
-    changePlayerServer('direct');
+    const _srvBadgeEl = document.getElementById('inPlayerServerBadge');
+    const _s1Meta = (_testedServersList || []).find(s => s.id === 'direct');
+    const _s1Lbl = (_s1Meta && _s1Meta.name) ? _s1Meta.name : '⚡ S1 Direct';
+    if (_srvBadgeEl) {
+        _srvBadgeEl.textContent = `${_s1Lbl} ▾`;
+        _srvBadgeEl.className = 'in-player-badge badge-server in-player-server-btn';
+    }
+    safeText('settingsValServer', _s1Lbl);
+    renderSettingsServerList(_testedServersList, 'direct');
+    renderInPlayerServerDropdown();
+    renderPlayerServerPills();
 
     const stage = document.getElementById('videoStage');
     if (stage) stage.classList.remove('is-iframe-mode');
