@@ -4304,9 +4304,6 @@ def _rewrite_sports_m3u8(text: str, base_upstream_url: str = "", ref: str = "", 
                 lines.append("/api/sports/nuvio" + s)
             elif s.startswith("/proxy/"):
                 lines.append("/api/sports" + s)
-            elif s.startswith("https://stream.nuviosports.xyz/"):
-                # Direct HTTPS CORS-enabled segment/stream — zero VPS hop
-                lines.append(s)
             elif base_upstream_url and (s.startswith("http://") or s.startswith("https://")):
                 lines.append(f"/api/sports/hls?url={urllib.parse.quote(s, safe='')}{extra_qs}")
             elif s.startswith("http://"):
