@@ -4272,7 +4272,8 @@ async def probe_stream_servers(
 
 
 TORRENT_BRIDGE_URL = os.getenv("TORRENT_BRIDGE_URL", "http://127.0.0.1:4001")
-LIVE_SPORTS_URL = os.getenv("LIVE_SPORTS_URL", "http://127.0.0.1:7000").rstrip("/")
+LIVE_SPORTS_URL = os.getenv("LIVE_SPORTS_URL", "https://nuviosports.xyz").rstrip("/")
+LOCAL_LIVE_SPORTS_URL = "http://127.0.0.1:7000"
 
 
 def _strip_nuvio_origin(url_str: str) -> Optional[str]:
@@ -4421,7 +4422,7 @@ async def get_live_sports_channels(response: Response):
         return cached
 
     try:
-        async with httpx.AsyncClient(timeout=10.0) as client:
+        async with httpx.AsyncClient(timeout=10.0, follow_redirects=True) as client:
             r_live, r_up, r_net = await asyncio.gather(
                 client.get(f"{LIVE_SPORTS_URL}/catalog/tv/nuvio_sports_live.json"),
                 client.get(f"{LIVE_SPORTS_URL}/catalog/tv/nuvio_sports_upcoming.json"),
@@ -4442,6 +4443,20 @@ async def get_live_sports_channels(response: Response):
     live_metas = _parse_metas(r_live)
     up_metas = _parse_metas(r_up)
     net_metas = _parse_metas(r_net)
+    if not (live_metas or up_metas or net_metas) and LIVE_SPORTS_URL != LOCAL_LIVE_SPORTS_URL:
+        try:
+            async with httpx.AsyncClient(timeout=8.0) as client:
+                r_live, r_up, r_net = await asyncio.gather(
+                    client.get(f"{LOCAL_LIVE_SPORTS_URL}/catalog/tv/nuvio_sports_live.json"),
+                    client.get(f"{LOCAL_LIVE_SPORTS_URL}/catalog/tv/nuvio_sports_upcoming.json"),
+                    client.get(f"{LOCAL_LIVE_SPORTS_URL}/catalog/tv/nuvio_sports_networks.json"),
+                    return_exceptions=True,
+                )
+            live_metas = _parse_metas(r_live)
+            up_metas = _parse_metas(r_up)
+            net_metas = _parse_metas(r_net)
+        except Exception:
+            pass
     if not (live_metas or up_metas or net_metas):
         return {"available": False, "channels": [], "categories": [], "error": "Nuvio Live Sports returned empty catalog"}
 
@@ -4495,44 +4510,11 @@ async def get_live_sports_channels(response: Response):
     _add_metas(up_metas, False, True, "Upcoming Matches")
     _add_metas(net_metas, False, False, "24/7 Sports TV")
 
-    # Check non-blocked live candidates first, then fallback to dlv/cdn_daddy if needed
-    dead_prefixes = ("nuvio_sport_cdn_daddy:", "nuvio_sport_dlv_event_")
-    primary_live = [c for c in channels if c.get("is_live_event") and not c["id"].startswith(dead_prefixes)]
-    fallback_live = [c for c in channels if c.get("is_live_event") and c["id"].startswith(dead_prefixes)]
+    # Sort major sports (Football, Cricket, Motorsport, Basketball, MMA, Tennis) first in Live
+    priority_sports = {"FOOTBALL": 0, "CRICKET": 1, "MOTORSPORT": 2, "BASKETBALL": 3, "MMA": 4, "TENNIS": 5}
+    live_list = [c for c in channels if c.get("is_live_event")]
+    live_list.sort(key=lambda c: (priority_sports.get(str(c.get("sport", "")).upper(), 9), 0 if "dlv" in c["id"] or "sktech" in c["id"] else 1))
     non_live = [c for c in channels if not c.get("is_live_event")]
-
-    sem = asyncio.Semaphore(6)
-
-    async def _has_working_stream(ch: Dict[str, Any]) -> Optional[Dict[str, Any]]:
-        async with sem:
-            try:
-                t_url = f"{LIVE_SPORTS_URL}/stream/tv/{urllib.parse.quote(ch['id'], safe='')}.json"
-                async with httpx.AsyncClient(timeout=2.5) as c_client:
-                    rr = await c_client.get(t_url)
-                    if rr.status_code == 200:
-                        st_list = rr.json().get("streams") or []
-                        if len(st_list) > 0:
-                            return ch
-            except Exception:
-                pass
-            return None
-
-    verified_live: List[Dict[str, Any]] = []
-    if primary_live:
-        checked = await asyncio.gather(*[_has_working_stream(c) for c in primary_live[:15]])
-        verified_live = [c for c in checked if c is not None]
-
-    # If primary sources yielded fewer than 8 live matches, probe top dlv/cdn_daddy major sports gently
-    if len(verified_live) < 8 and fallback_live:
-        priority_sports = {"CRICKET", "FOOTBALL", "BASKETBALL", "MOTORSPORT", "MMA", "TENNIS"}
-        fallback_sorted = sorted(
-            fallback_live,
-            key=lambda x: (0 if str(x.get("sport", "")).upper() in priority_sports else 1),
-        )
-        checked_fb = await asyncio.gather(*[_has_working_stream(c) for c in fallback_sorted[:8]])
-        for item in checked_fb:
-            if item is not None and len(verified_live) < 16:
-                verified_live.append(item)
 
     # Enrich 24/7 Sports TV with curated direct HTTPS channels from iptv-org sports.m3u
     iptv_channels = await _get_iptv_org_sports_channels()
@@ -4543,25 +4525,16 @@ async def get_live_sports_channels(response: Response):
             if "24/7 Sports TV" not in categories_set:
                 categories_set.append("24/7 Sports TV")
 
-    # Never leave the Live tab empty (0) when 24/7 live sports feeds are active
-    if len(verified_live) < 6 and iptv_channels:
-        for ic in iptv_channels[: (10 - len(verified_live))]:
-            live_clone = dict(ic)
-            live_clone["is_live_event"] = True
-            live_clone["status"] = "live"
-            live_clone["group"] = "Live Sports"
-            verified_live.append(live_clone)
-
-    channels = verified_live + non_live
+    channels = live_list + non_live
 
     res = {
         "available": True,
-        "provider": "nuvio-live-sports+iptv-org",
+        "provider": "nuviosports+iptv-org",
         "count": len(channels),
         "categories": categories_set,
         "channels": channels,
     }
-    app_cache.set("sports:nuvio_catalog_v2", res, ttl=180)
+    app_cache.set("sports:nuvio_catalog_v2", res, ttl=120)
     return res
 
 
@@ -4676,14 +4649,38 @@ async def resolve_live_sports_streams(channel_id: str, response: Response):
         }
 
     target = f"{LIVE_SPORTS_URL}/stream/tv/{urllib.parse.quote(channel_id, safe='')}.json"
+    raw_streams = []
     try:
-        async with httpx.AsyncClient(timeout=18.0) as client:
+        async with httpx.AsyncClient(timeout=18.0, follow_redirects=True) as client:
             r = await client.get(target)
-            if r.status_code != 200:
-                return {"streams": [], "error": f"HTTP {r.status_code}"}
-            raw_streams = r.json().get("streams") or []
-    except Exception as exc:
-        return {"streams": [], "error": str(exc)}
+            if r.status_code == 200:
+                raw_streams = r.json().get("streams") or []
+    except Exception:
+        raw_streams = []
+
+    if not raw_streams and LIVE_SPORTS_URL != LOCAL_LIVE_SPORTS_URL:
+        try:
+            fb_target = f"{LOCAL_LIVE_SPORTS_URL}/stream/tv/{urllib.parse.quote(channel_id, safe='')}.json"
+            async with httpx.AsyncClient(timeout=10.0) as client:
+                r2 = await client.get(fb_target)
+                if r2.status_code == 200:
+                    raw_streams = r2.json().get("streams") or []
+        except Exception:
+            pass
+
+    if not raw_streams:
+        return {"streams": [], "error": "No streams available"}
+
+    # Sort H264 / direct streams before HEVC so browsers play video+audio universally on S1
+    def _stream_sort_key(st: Dict[str, Any]) -> tuple:
+        title_s = str(st.get("title") or st.get("name") or "").upper()
+        url_s = str(st.get("url") or "").lower()
+        is_hevc = 1 if ("HEVC" in title_s or "H265" in title_s or "265" in title_s) else 0
+        is_1080 = 0 if "1080" in title_s else (1 if "720" in title_s else 2)
+        is_direct = 0 if url_s.startswith("https://stream.nuviosports.xyz") else 1
+        return (is_hevc, is_direct, is_1080)
+
+    raw_streams = sorted([s for s in raw_streams if isinstance(s, dict) and s.get("url")], key=_stream_sort_key)
 
     out = []
     for st in raw_streams:
@@ -4692,16 +4689,19 @@ async def resolve_live_sports_streams(channel_id: str, response: Response):
         raw_url = str(st.get("url") or "").strip()
         if not raw_url:
             continue
+        bh = st.get("behaviorHints") or {}
+        req_hdrs = (bh.get("proxyHeaders") or {}).get("request") or {}
+        ref = req_hdrs.get("Referer") or req_hdrs.get("referer") or ""
+        ua = req_hdrs.get("User-Agent") or req_hdrs.get("user-agent") or ""
         stripped = _strip_nuvio_origin(raw_url)
         if stripped is not None:
             play_url = f"/api/sports/nuvio{stripped}"
         elif raw_url.startswith("/"):
             play_url = f"/api/sports/nuvio{raw_url}"
+        elif raw_url.startswith("https://stream.nuviosports.xyz/") and not ref and not ua:
+            # Direct CORS-enabled HTTP/3 CDN stream — zero VPS hop
+            play_url = raw_url
         else:
-            bh = st.get("behaviorHints") or {}
-            req_hdrs = (bh.get("proxyHeaders") or {}).get("request") or {}
-            ref = req_hdrs.get("Referer") or req_hdrs.get("referer") or ""
-            ua = req_hdrs.get("User-Agent") or req_hdrs.get("user-agent") or ""
             qs = urllib.parse.urlencode({"url": raw_url, "ref": ref, "ua": ua})
             play_url = f"/api/sports/hls?{qs}"
 
