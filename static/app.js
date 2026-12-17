@@ -5736,6 +5736,7 @@ function toggleDetailWatchlist() {
 // ─── LIVE SPORTS TAB & PLAYER INTEGRATION ────────────────────────────────────
 let _liveSportsChannels = [];
 let _liveSportsCategory = 'all';
+let _liveSportsStatus = 'live';
 
 async function loadLiveSports(forceRefresh = false) {
     const grid = document.getElementById('sportsCatalogGrid');
@@ -5748,51 +5749,101 @@ async function loadLiveSports(forceRefresh = false) {
         return;
     }
 
-    grid.innerHTML = '<div class="grid-loading">Scanning live sports channels…</div>';
+    grid.innerHTML = '<div class="grid-loading">Scanning live sports matches…</div>';
     try {
         const res = await fetch('/api/sports/channels').then(r => r.json());
         if (!res.available) {
-            if (sub) sub.textContent = 'Live Sports server is offline (start live-sports on port 8765)';
+            if (sub) sub.textContent = 'Live Sports server is offline';
             grid.innerHTML = `<div class="grid-loading" style="grid-column:1/-1;max-width:600px;margin:24px auto;text-align:center;">
-                <p style="margin-bottom:8px;color:#f87171;font-weight:700;">Live Sports backend not reachable on port 8765</p>
-                <p style="font-size:13px;color:#94a3b8;">Start <code>ghcr.io/yowmamasita/live-sports:latest</code> on your VPS and click Refresh.</p>
+                <p style="margin-bottom:8px;color:#f87171;font-weight:700;">Live Sports backend not reachable</p>
+                <p style="font-size:13px;color:#94a3b8;">Check nuvio-live-sports on port 7000 and click Refresh.</p>
             </div>`;
             if (pills) pills.innerHTML = '';
             return;
         }
         _liveSportsChannels = res.channels || [];
         grid.dataset.loaded = '1';
-        if (sub) sub.textContent = `${_liveSportsChannels.length} live channels & matches ready in HD`;
-        renderLiveSportsPills(res.categories || []);
+        if (sub) sub.textContent = `${_liveSportsChannels.length} live matches, upcoming fixtures & 24/7 channels`;
+        renderLiveSportsPills();
+        renderLiveSportsStatusTabs();
         renderLiveSportsGrid();
     } catch (err) {
         grid.innerHTML = `<div class="grid-loading">Failed to load Live Sports: ${escapeHtml(err.message)}</div>`;
     }
 }
 
-function renderLiveSportsPills(categories) {
+function _sportCircleSvg(sportKey) {
+    const k = String(sportKey || '').toLowerCase();
+    if (k === 'all') return '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></svg>';
+    if (k.includes('cricket')) return '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M19 5L9 15l-4 4"/><path d="M15 3l6 6-4 4-6-6 4-4z"/><circle cx="7" cy="10" r="2.2"/></svg>';
+    if (k.includes('football') || k.includes('soccer')) return '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><polygon points="12 7 16 10 14.5 15 9.5 15 8 10"/></svg>';
+    if (k.includes('basket')) return '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M3.6 9h16.8M3.6 15h16.8M12 3v18"/></svg>';
+    if (k.includes('motor')) return '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 15V5h12l-2 4 2 4H4"/><circle cx="12" cy="17" r="2"/><path d="M5 17h5M14 17h5"/></svg>';
+    if (k.includes('mma') || k.includes('fight')) return '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 11V6a2 2 0 0 0-2-2 2 2 0 0 0-2 2v0M14 10V4a2 2 0 0 0-2-2 2 2 0 0 0-2 2v2M10 10.5V6a2 2 0 0 0-2-2 2 2 0 0 0-2 2v8a6 6 0 0 0 12 0v-3z"/></svg>';
+    if (k.includes('hockey')) return '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 18h10a3 3 0 0 0 3-3V4"/><circle cx="6" cy="18" r="1.5"/></svg>';
+    if (k.includes('tennis')) return '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M6.5 5.5a8 8 0 0 1 0 13M17.5 5.5a8 8 0 0 0 0 13"/></svg>';
+    return '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="6" width="18" height="12" rx="2"/><polygon points="10 9 15 12 10 15"/></svg>';
+}
+
+function renderLiveSportsPills() {
     const pills = document.getElementById('sportsCategoryPills');
     if (!pills) return;
-    const allCats = ['all', 'live_events', ...categories];
-    pills.innerHTML = allCats.map(cat => {
-        const label = cat === 'all' ? 'All Channels' : (cat === 'live_events' ? '🔴 Live Events' : cat);
-        const active = _liveSportsCategory === cat ? 'active' : '';
-        return `<button class="sports-cat-pill ${active}" onclick="filterSportsCategory('${escapeHtml(cat)}')">${escapeHtml(label)}</button>`;
+    const counts = { all: 0 };
+    const sportLabels = {};
+    for (const c of _liveSportsChannels) {
+        if (_liveSportsStatus === 'live' && c.status !== 'live') continue;
+        if (_liveSportsStatus === 'upcoming' && c.status !== 'upcoming') continue;
+        if (_liveSportsStatus === 'channel' && c.status !== 'channel') continue;
+        counts.all++;
+        const sp = c.sport || c.group || 'Other';
+        const key = sp.toLowerCase();
+        counts[key] = (counts[key] || 0) + 1;
+        if (!sportLabels[key]) sportLabels[key] = sp;
+    }
+    const keys = ['all', ...Object.keys(sportLabels).sort((a, b) => (counts[b] || 0) - (counts[a] || 0))];
+    pills.innerHTML = keys.map(k => {
+        const label = k === 'all' ? 'All' : sportLabels[k];
+        const cnt = counts[k] || 0;
+        const active = _liveSportsCategory === k ? 'active' : '';
+        return `
+        <button class="sport-circle-item ${active}" onclick="filterSportsCategory('${escapeHtml(k)}')">
+            <div class="sport-circle-ring">
+                ${_sportCircleSvg(k)}
+                ${cnt > 0 ? `<span class="sport-circle-badge">${cnt}</span>` : ''}
+            </div>
+            <span class="sport-circle-label">${escapeHtml(label)}</span>
+        </button>`;
     }).join('');
 }
 
+function renderLiveSportsStatusTabs() {
+    const wrap = document.getElementById('sportsStatusTabs');
+    if (!wrap) return;
+    const liveCnt = _liveSportsChannels.filter(c => c.status === 'live').length;
+    const upCnt = _liveSportsChannels.filter(c => c.status === 'upcoming').length;
+    const chCnt = _liveSportsChannels.filter(c => c.status === 'channel').length;
+    const tabs = [
+        { id: 'live', label: `Live (${liveCnt})` },
+        { id: 'upcoming', label: `Upcoming (${upCnt})` },
+        { id: 'channel', label: `24/7 TV (${chCnt})` },
+        { id: 'all', label: `All (${_liveSportsChannels.length})` },
+    ];
+    wrap.innerHTML = tabs.map(t => `
+        <button class="sport-status-tab ${_liveSportsStatus === t.id ? 'active' : ''}" onclick="filterSportsStatus('${t.id}')">${escapeHtml(t.label)}</button>
+    `).join('');
+}
+
+function filterSportsStatus(st) {
+    _liveSportsStatus = st || 'live';
+    _liveSportsCategory = 'all';
+    renderLiveSportsStatusTabs();
+    renderLiveSportsPills();
+    renderLiveSportsGrid();
+}
+
 function filterSportsCategory(cat) {
-    _liveSportsCategory = cat || 'all';
-    const pills = document.getElementById('sportsCategoryPills');
-    if (pills) {
-        pills.querySelectorAll('.sports-cat-pill').forEach(btn => {
-            const txt = btn.textContent.trim();
-            const isMatch = (_liveSportsCategory === 'all' && txt === 'All Channels') ||
-                (_liveSportsCategory === 'live_events' && txt.includes('Live Events')) ||
-                txt === _liveSportsCategory;
-            btn.classList.toggle('active', isMatch);
-        });
-    }
+    _liveSportsCategory = (cat || 'all').toLowerCase();
+    renderLiveSportsPills();
     renderLiveSportsGrid();
 }
 
@@ -5971,47 +6022,75 @@ function _scheduleSportsPreviews() {
     }
 }
 
+function _teamMonogram(name) {
+    const words = String(name || '').trim().split(/\s+/).filter(Boolean);
+    if (!words.length) return 'TV';
+    if (words.length === 1) return words[0].slice(0, 2).toUpperCase();
+    return (words[0][0] + words[1][0]).toUpperCase();
+}
+
 function renderLiveSportsGrid() {
     const grid = document.getElementById('sportsCatalogGrid');
     if (!grid) return;
     const q = (document.getElementById('sportsSearchInput')?.value || '').trim().toLowerCase();
     let list = _liveSportsChannels;
-    if (_liveSportsCategory === 'live_events') {
-        list = list.filter(c => c.is_live_event);
-    } else if (_liveSportsCategory !== 'all') {
-        list = list.filter(c => c.group === _liveSportsCategory);
+    if (_liveSportsStatus !== 'all') {
+        list = list.filter(c => c.status === _liveSportsStatus);
+    }
+    if (_liveSportsCategory !== 'all') {
+        list = list.filter(c => String(c.sport || c.group || '').toLowerCase() === _liveSportsCategory);
     }
     if (q) {
-        list = list.filter(c => `${c.name} ${c.group}`.toLowerCase().includes(q));
+        list = list.filter(c => `${c.name} ${c.league || ''} ${c.group || ''}`.toLowerCase().includes(q));
     }
     if (!list.length) {
         _stopSportsPreviews();
-        grid.innerHTML = '<div class="grid-loading" style="grid-column:1/-1;">No live channels match this filter right now.</div>';
+        grid.innerHTML = '<div class="grid-loading" style="grid-column:1/-1;">No matches found in this category right now.</div>';
         return;
     }
     grid.innerHTML = list.map(ch => {
-        const vis = _sportVisualMeta(ch.name, ch.group);
-        const cached = _sportsPreviewCache.get(String(ch.id));
-        const imgSrc = (cached && (Date.now() - cached.ts) < 180000) ? cached.url : (ch.logo || ch.poster || '');
-        const subText = ch.match || ch.group;
-        const isNuvioPoster = String(imgSrc).includes('/api/sports/asset/');
+        const isLive = ch.status === 'live';
+        const timeLabel = isLive ? `LIVE${ch.match_time ? ' · ' + ch.match_time : ''}` : (ch.match_time || ch.group || '24/7');
+        const t1 = ch.team1 || ch.name;
+        const t2 = ch.team2 || '';
+        const l1 = ch.logo1 || '';
+        const l2 = ch.logo2 || '';
+        const lgLogo = ch.league_logo || '';
+        const crestHtml = (logo, team) => logo
+            ? `<div class="sport-crest"><img src="${escapeHtml(logo)}" alt="" loading="lazy" onerror="this.parentNode.textContent='${escapeHtml(_teamMonogram(team))}'"></div>`
+            : `<div class="sport-crest">${escapeHtml(_teamMonogram(team))}</div>`;
+
         return `
-        <div class="sport-card" data-sport-id="${escapeHtml(ch.id)}" ${isNuvioPoster ? '' : `data-sport-stream="${escapeHtml(ch.stream_url)}"`} style="cursor:pointer;" onclick="playLiveSportChannel('${escapeHtml(ch.id)}', '${escapeHtml(ch.name.replace(/'/g, "\\'"))}', '${escapeHtml(ch.stream_url)}')">
-            <div class="sport-card-banner" style="background:${vis.bg};padding:0;">
-                ${imgSrc
-                    ? `<img class="sport-banner-img" src="${escapeHtml(imgSrc)}" alt="${escapeHtml(ch.name)}" loading="lazy" style="width:100%;height:100%;object-fit:cover;" onerror="this.outerHTML='<span style=&quot;font-size:38px;&quot;>${vis.icon}</span>'">`
-                    : `<span style="font-size:38px;">${vis.icon}</span>`}
-                <span class="sport-group-pill">${escapeHtml(ch.group)}</span>
-                <div class="sport-play-btn">▶</div>
+        <div class="sport-fixture-card" onclick="playLiveSportChannel('${escapeHtml(ch.id)}', '${escapeHtml(ch.name.replace(/'/g, "\\'"))}', '${escapeHtml(ch.stream_url)}')">
+            <div class="sport-fixture-top">
+                <div class="sport-fixture-league">
+                    ${lgLogo ? `<img src="${escapeHtml(lgLogo)}" alt="" onerror="this.style.display='none'">` : ''}
+                    <span>${escapeHtml(ch.league || ch.sport || ch.group || 'Sports')}</span>
+                </div>
+                <div class="sport-fixture-time ${isLive ? 'is-live' : ''}">
+                    ${isLive ? '<span class="sport-live-dot"></span>' : ''}
+                    <span>${escapeHtml(timeLabel)}</span>
+                </div>
             </div>
-            <div class="sport-card-body">
-                <div class="sport-card-title">${escapeHtml(ch.name)}</div>
-                <div class="sport-card-sub">${escapeHtml(subText)}</div>
-            </div>
+            ${t2 ? `
+            <div class="sport-fixture-teams">
+                <div class="sport-team-side">
+                    ${crestHtml(l1, t1)}
+                    <div class="sport-team-name">${escapeHtml(t1)}</div>
+                </div>
+                <div class="sport-vs-pill">VS</div>
+                <div class="sport-team-side right">
+                    ${crestHtml(l2, t2)}
+                    <div class="sport-team-name">${escapeHtml(t2)}</div>
+                </div>
+            </div>` : `
+            <div class="sport-team-side">
+                ${crestHtml(l1 || ch.poster, t1)}
+                <div class="sport-team-name">${escapeHtml(t1)}</div>
+            </div>`}
         </div>
         `;
     }).join('');
-    _scheduleSportsPreviews();
 }
 
 async function playLiveSportChannel(channelId, channelName, streamUrl) {
@@ -6023,6 +6102,12 @@ async function playLiveSportChannel(channelId, channelName, streamUrl) {
     currentEpisode = 0;
     const chObj = (_liveSportsChannels || []).find(c => String(c.id) === String(channelId));
     activeMediaMeta = { title: channelName, type: 'Live Sports', subject_type: 1, cover: (chObj && (chObj.poster || chObj.logo)) || null };
+    const modal = document.getElementById('playerModal');
+    if (modal) modal.classList.add('active');
+    const titleEl = document.getElementById('playerHeaderTitle');
+    if (titleEl) titleEl.textContent = channelName;
+    const errEl = document.getElementById('playerErrorState');
+    if (errEl) errEl.style.display = 'none';
     showBuffering('Finding fastest HD streams…');
 
     let resolved = [];
@@ -6035,22 +6120,14 @@ async function playLiveSportChannel(channelId, channelName, streamUrl) {
         }
     }
 
-    if (resolved.length > 0) {
-        activeStreamList = resolved;
-    } else {
-        const srvList = (chObj && Array.isArray(chObj.servers) && chObj.servers.length > 0)
-            ? chObj.servers
-            : [{ id: 'direct', name: `S1 · ${channelName}`, stream_url: streamUrl }];
-        activeStreamList = srvList.map((srv, idx) => ({
-            source: srv.name || `Server ${idx + 1}`,
-            format: 'HLS',
-            quality: 'HD Live',
-            quality_value: 1080,
-            url: srv.stream_url,
-            isLive: true,
-            headers: {},
-        }));
+    if (!resolved.length) {
+        hideBuffering();
+        showToast('No live stream available for this match right now. Try another match!', 'warning');
+        if (errEl) errEl.style.display = 'flex';
+        return;
     }
+
+    activeStreamList = resolved;
     activeDubsList = [];
     activeCaptionList = [];
     _testedServersList = activeStreamList.map((st, idx) => ({

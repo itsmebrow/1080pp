@@ -4275,26 +4275,39 @@ TORRENT_BRIDGE_URL = os.getenv("TORRENT_BRIDGE_URL", "http://127.0.0.1:4001")
 LIVE_SPORTS_URL = os.getenv("LIVE_SPORTS_URL", "http://127.0.0.1:7000").rstrip("/")
 
 
-def _rewrite_sports_m3u8(text: str, base_upstream_url: str = "") -> str:
-    text = text.replace(f"{LIVE_SPORTS_URL}/", "/api/sports/nuvio/")
+def _strip_nuvio_origin(url_str: str) -> Optional[str]:
+    u = str(url_str or "").strip()
+    if u.startswith(LIVE_SPORTS_URL):
+        return u[len(LIVE_SPORTS_URL):] or "/"
+    m = re.match(r"^https?://(?:127\.0\.0\.1|localhost|172\.\d+\.\d+\.\d+|10\.\d+\.\d+\.\d+):7000(/.*)?$", u)
+    if m:
+        return m.group(1) or "/"
+    return None
+
+
+def _rewrite_sports_m3u8(text: str, base_upstream_url: str = "", ref: str = "", ua: str = "") -> str:
+    text = re.sub(r"https?://(?:127\.0\.0\.1|localhost|172\.\d+\.\d+\.\d+|10\.\d+\.\d+\.\d+):7000/", "/api/sports/nuvio/", text)
     text = text.replace('"/api/hlschunk', '"/api/sports/nuvio/api/hlschunk')
     text = text.replace('"/api/fastmp4', '"/api/sports/nuvio/api/fastmp4')
     text = text.replace('"/api/mp4proxy', '"/api/sports/nuvio/api/mp4proxy')
     text = text.replace('"/proxy/', '"/api/sports/proxy/')
     text = text.replace("'/proxy/", "'/api/sports/proxy/")
+    extra_qs = ""
+    if ref or ua:
+        extra_qs = "&" + urllib.parse.urlencode({"ref": ref, "ua": ua})
     lines = []
     for line in text.splitlines():
         s = line.strip()
         if s and not s.startswith("#"):
-            if s.startswith("/api/hlschunk") or s.startswith("/api/fastmp4") or s.startswith("/api/mp4proxy") or s.startswith("/hls/"):
+            if s.startswith("/api/hlschunk") or s.startswith("/api/fastmp4") or s.startswith("/api/mp4proxy") or s.startswith("/api/manifest") or s.startswith("/hls/"):
                 lines.append("/api/sports/nuvio" + s)
             elif s.startswith("/proxy/"):
                 lines.append("/api/sports" + s)
             elif base_upstream_url and (s.startswith("http://") or s.startswith("https://")):
-                lines.append(f"/api/sports/hls?url={urllib.parse.quote(s, safe='')}")
+                lines.append(f"/api/sports/hls?url={urllib.parse.quote(s, safe='')}{extra_qs}")
             elif base_upstream_url and not s.startswith("/"):
                 abs_u = urllib.parse.urljoin(base_upstream_url, s)
-                lines.append(f"/api/sports/hls?url={urllib.parse.quote(abs_u, safe='')}")
+                lines.append(f"/api/sports/hls?url={urllib.parse.quote(abs_u, safe='')}{extra_qs}")
             else:
                 lines.append(line)
         else:
@@ -4326,6 +4339,8 @@ async def _proxy_sports_upstream(request: Request, target_url: str, extra_header
         rewritten = _rewrite_sports_m3u8(
             body_bytes.decode("utf-8", errors="replace"),
             base_upstream_url=str(upstream.url) if rewrite_external else "",
+            ref=(extra_headers or {}).get("Referer", ""),
+            ua=(extra_headers or {}).get("User-Agent", ""),
         )
         return Response(
             content=rewritten,
@@ -4354,17 +4369,52 @@ def _rewrite_nuvio_poster(raw_poster: Optional[str]) -> str:
     p = str(raw_poster or "").strip()
     if not p:
         return ""
-    if p.startswith(LIVE_SPORTS_URL):
-        p = p[len(LIVE_SPORTS_URL):]
+    stripped = _strip_nuvio_origin(p)
+    if stripped is not None:
+        p = stripped
     if p.startswith("/"):
         return f"/api/sports/asset{p}"
     return p
 
 
+def _extract_match_meta(raw_poster: Optional[str], name: str, genres: List[str], is_live: bool, is_upcoming: bool) -> Dict[str, Any]:
+    clean_name = re.sub(r"^[🔴⏱️📺\s]*(LIVE|UPCOMING)\s*:\s*", "", name, flags=re.IGNORECASE).strip()
+    team1, team2, logo1, logo2, league, league_logo, match_time, channel_name = "", "", "", "", "", "", "", ""
+    p = str(raw_poster or "").strip()
+    if "/img/match" in p and "?" in p:
+        qs = urllib.parse.parse_qs(p.split("?", 1)[1])
+        team1 = (qs.get("t1") or [""])[0].strip()
+        team2 = (qs.get("t2") or [""])[0].strip()
+        logo1 = (qs.get("b1") or [""])[0].strip()
+        logo2 = (qs.get("b2") or [""])[0].strip()
+        league = (qs.get("lg") or [""])[0].strip()
+        league_logo = (qs.get("lb") or [""])[0].strip()
+        match_time = (qs.get("tm") or [""])[0].strip()
+        channel_name = (qs.get("ch") or [""])[0].strip()
+    if not team1 and " vs " in clean_name.lower():
+        parts = re.split(r"\s+vs\.?\s+", clean_name, maxsplit=1, flags=re.IGNORECASE)
+        if len(parts) == 2:
+            team1, team2 = parts[0].strip(), parts[1].strip()
+    sport = str(genres[0]).strip() if genres else ("24/7 TV" if not (is_live or is_upcoming) else "Sports")
+    return {
+        "clean_name": clean_name,
+        "sport": sport,
+        "team1": team1,
+        "team2": team2,
+        "logo1": logo1,
+        "logo2": logo2,
+        "league": league or sport,
+        "league_logo": league_logo,
+        "match_time": match_time,
+        "channel_name": channel_name,
+        "status": "live" if is_live else ("upcoming" if is_upcoming else "channel"),
+    }
+
+
 @app.get("/api/sports/channels")
 async def get_live_sports_channels(response: Response):
     response.headers["Cache-Control"] = "no-store"
-    cached = app_cache.get("sports:nuvio_catalog_v1")
+    cached = app_cache.get("sports:nuvio_catalog_v2")
     if isinstance(cached, dict):
         return cached
 
@@ -4397,7 +4447,7 @@ async def get_live_sports_channels(response: Response):
     seen_ids = set()
     categories_set: List[str] = []
 
-    def _add_metas(metas: List[Dict[str, Any]], is_live: bool, default_group: str):
+    def _add_metas(metas: List[Dict[str, Any]], is_live: bool, is_upcoming: bool, default_group: str):
         for m in metas:
             if not isinstance(m, dict):
                 continue
@@ -4407,27 +4457,41 @@ async def get_live_sports_channels(response: Response):
                 continue
             seen_ids.add(mid)
             genres = m.get("genres") or []
-            sport_genre = str(genres[0]).strip() if genres else default_group
-            group = f"Live: {sport_genre}" if is_live else default_group
+            raw_poster = m.get("poster") or m.get("background") or m.get("logo")
+            poster_url = _rewrite_nuvio_poster(raw_poster)
+            meta = _extract_match_meta(raw_poster, name, genres, is_live, is_upcoming)
+            sport_genre = meta["sport"]
+            group = sport_genre if (is_live or is_upcoming) else default_group
             if group not in categories_set:
                 categories_set.append(group)
-            poster_url = _rewrite_nuvio_poster(m.get("poster") or m.get("background") or m.get("logo"))
-            desc = str(m.get("releaseInfo") or m.get("description") or sport_genre).strip()
+            desc = str(m.get("releaseInfo") or m.get("description") or meta["league"]).strip()
             channels.append({
                 "id": mid,
-                "name": name,
+                "name": meta["clean_name"],
+                "raw_name": name,
                 "group": group,
+                "sport": meta["sport"],
+                "status": meta["status"],
+                "team1": meta["team1"],
+                "team2": meta["team2"],
+                "logo1": meta["logo1"],
+                "logo2": meta["logo2"],
+                "league": meta["league"],
+                "league_logo": meta["league_logo"],
+                "match_time": meta["match_time"],
+                "channel_name": meta["channel_name"],
                 "match": desc[:90],
                 "logo": poster_url,
                 "poster": poster_url,
                 "is_live_event": is_live,
+                "is_upcoming": is_upcoming,
                 "stream_url": f"/api/sports/resolve/{urllib.parse.quote(mid, safe='')}",
                 "servers": [{"id": "direct", "name": "S1 · Auto Best HD", "stream_url": f"/api/sports/resolve/{urllib.parse.quote(mid, safe='')}"}],
             })
 
-    _add_metas(live_metas, True, "Live Sports")
-    _add_metas(net_metas, False, "24/7 Sports TV")
-    _add_metas(up_metas, False, "Upcoming Matches")
+    _add_metas(live_metas, True, False, "Live Sports")
+    _add_metas(up_metas, False, True, "Upcoming Matches")
+    _add_metas(net_metas, False, False, "24/7 Sports TV")
 
     res = {
         "available": True,
@@ -4436,7 +4500,7 @@ async def get_live_sports_channels(response: Response):
         "categories": categories_set,
         "channels": channels,
     }
-    app_cache.set("sports:nuvio_catalog_v1", res, ttl=30)
+    app_cache.set("sports:nuvio_catalog_v2", res, ttl=30)
     return res
 
 
@@ -4454,15 +4518,15 @@ async def resolve_live_sports_streams(channel_id: str, response: Response):
         return {"streams": [], "error": str(exc)}
 
     out = []
-    for idx, st in enumerate(raw_streams):
+    for st in raw_streams:
         if not isinstance(st, dict):
             continue
         raw_url = str(st.get("url") or "").strip()
         if not raw_url:
             continue
-        if raw_url.startswith(LIVE_SPORTS_URL):
-            rel = raw_url[len(LIVE_SPORTS_URL):]
-            play_url = f"/api/sports/nuvio{rel}"
+        stripped = _strip_nuvio_origin(raw_url)
+        if stripped is not None:
+            play_url = f"/api/sports/nuvio{stripped}"
         elif raw_url.startswith("/"):
             play_url = f"/api/sports/nuvio{raw_url}"
         else:
@@ -4473,12 +4537,13 @@ async def resolve_live_sports_streams(channel_id: str, response: Response):
             qs = urllib.parse.urlencode({"url": raw_url, "ref": ref, "ua": ua})
             play_url = f"/api/sports/hls?{qs}"
 
-        title = str(st.get("title") or st.get("name") or f"Server {idx + 1}").replace("\n", " · ").strip()
+        s_num = len(out) + 1
+        title = str(st.get("title") or st.get("name") or f"Server {s_num}").replace("\n", " · ").strip()
         is_mp4 = ".mp4" in raw_url.lower() or "fastmp4" in raw_url.lower() or "mp4proxy" in raw_url.lower()
         out.append({
-            "id": "direct" if idx == 0 else f"direct_{idx + 1}",
-            "name": f"S{idx + 1} · {title[:36]}",
-            "source": f"S{idx + 1} · {title[:36]}",
+            "id": "direct" if s_num == 1 else f"direct_{s_num}",
+            "name": f"S{s_num} · {title[:36]}",
+            "source": f"S{s_num} · {title[:36]}",
             "url": play_url,
             "format": "MP4" if is_mp4 else "HLS",
             "quality": "1080p Live" if "1080" in title else ("720p Live" if "720" in title else "HD Live"),
