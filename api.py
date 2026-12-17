@@ -318,12 +318,12 @@ def get_app_version():
         except Exception:
             pass
     return {
-        "version": "1.4.4",
-        "version_code": 28,
-        "download_url": "https://github.com/nibbleplus1-a11y/MovieBox/releases/latest/download/MovieVerse.apk",
-        "cdn_download_url": "https://github.com/nibbleplus1-a11y/MovieBox/releases/latest/download/MovieVerse.apk",
-        "fallback_url": "https://movieverse.click/cinescope.apk",
-        "changelog": "🚀 v1.4.4: Restored fast cloud backup servers (Server 1 VidSrc HD & Server 2 AutoEmbed), fixed series/movie playback stalls, and enabled high-speed CDN direct streams.",
+        "version": "1.6.0",
+        "version_code": 55,
+        "download_url": "https://movieverse.click/cinescope.apk",
+        "cdn_download_url": "https://movieverse.click/cinescope.apk",
+        "fallback_url": "https://github.com/nibbleplus1-a11y/MovieBox/releases/latest/download/MovieVerse.apk",
+        "changelog": "🚀 v1.6.0: Live Sports (Sportzfy-style match cards & custom player), Pakistani/Indian/K-Drama regional sections, User Request & Broken-Stream Report system, and AdMob integration.",
         "force_update": True,
     }
 
@@ -339,12 +339,12 @@ def get_tv_version():
         except Exception:
             pass
     return {
-        "version": "1.1.0",
-        "version_code": 2,
+        "version": "1.4.0",
+        "version_code": 19,
         "download_url": "https://movieverse.click/download/tv",
         "fallback_url": "https://github.com/nibbleplus1-a11y/MovieBox/releases/download/tv-latest/MovieVerse-TV.apk",
-        "changelog": "MovieVerse TV update with in-app updater, MovieVerse Red theme, and playback improvements.",
-        "force_update": False,
+        "changelog": "🚀 v1.4.0: Real Media3 GPU TV Upscaler, Live Sports custom player, Seek Frame Preview, 18+ Rating Overlay, Previous/Next Episode controls, User Requests, and AdMob integration.",
+        "force_update": True,
     }
 
 @admin_router.post("/set-tv-version")
