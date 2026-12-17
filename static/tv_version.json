@@ -1,8 +1,8 @@
 {
-  "version": "1.3.14",
-  "version_code": 18,
+  "version": "1.4.0",
+  "version_code": 19,
   "download_url": "https://movieverse.click/download/tv",
   "fallback_url": "https://github.com/nibbleplus1-a11y/MovieBox/releases/download/tv-latest/MovieVerse-TV.apk",
-  "changelog": "✨ MovieVerse TV v1.3.14: Instant subtitle toggle (no reload/black screen), live buffering spinner, and exact 10s forward/backward step fix.",
-  "force_update": false
+  "changelog": "🚀 v1.4.0: Real Media3 GPU TV Upscaler, Live Sports custom player, Seek Frame Preview, 18+ Rating Overlay, Previous/Next Episode controls, User Requests, and AdMob integration.",
+  "force_update": true
 }
