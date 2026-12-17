@@ -1715,16 +1715,14 @@ function switchToNextLiveServer(reason = 'error') {
 function startStreamWatchdog(ms = 60000) {
     clearStreamWatchdog();
     const isLive = isLiveSportPlayback();
-    const waitMs = isLive ? Math.min(ms, 10000) : ms;
+    const waitMs = isLive ? Math.max(ms, 20000) : ms;
     _streamWatchdogTimer = setTimeout(() => {
         const video = getCinemaVideoElement();
         if (!video) return;
         if (isLive) {
-            if (!video.paused && video.readyState < 3) {
+            if (!video.paused && video.readyState < 2) {
                 console.warn('[LiveSports Watchdog] Mid-play stall detected – auto-switching server');
-                if (!switchToNextLiveServer('stall')) {
-                    window.triggerAutoStreamFallback && window.triggerAutoStreamFallback('stall');
-                }
+                switchToNextLiveServer('stall');
             } else {
                 clearStreamWatchdog();
             }
@@ -1740,7 +1738,7 @@ function startStreamWatchdog(ms = 60000) {
     }, waitMs);
 }
 
-// Startup watchdog: Auto-failover live sports servers that hang >7.5s without starting playback
+// Startup watchdog: Auto-failover live sports servers that hang >22s without starting playback
 function startStartupWatchdog() {
     clearStartupWatchdog();
     if (!isLiveSportPlayback() || (_testedServersList || []).length <= 1) return;
@@ -1749,10 +1747,10 @@ function startStartupWatchdog() {
         const video = getCinemaVideoElement();
         if (!video || (currentSelectedServer || 'direct') !== targetServer) return;
         if (video.readyState < 2 || video.paused) {
-            console.warn('[LiveSports Startup] Server timed out after 7.5s – auto-switching');
+            console.warn('[LiveSports Startup] Server timed out after 22s – auto-switching');
             switchToNextLiveServer('timeout');
         }
-    }, 7500);
+    }, 22000);
 }
 
 function clearStartupWatchdog() {
@@ -2114,6 +2112,10 @@ function hideBuffering() {
 
 function switchBufferingToFastServer() {
     hideBuffering();
+    if (isLiveSportPlayback()) {
+        switchToNextLiveServer('stall');
+        return;
+    }
     const servers = (activeFallbackServers && activeFallbackServers.length > 0)
         ? activeFallbackServers
         : (_testedServersList || []).filter(s => s.id !== currentSelectedServer);
@@ -2186,7 +2188,7 @@ function initPlyr() {
     video.addEventListener('waiting', () => {
         if (!video.paused && video.readyState < 3) {
             showBuffering('Buffering 1080p Stream...');
-            if (currentSelectedServer === 'direct' || isLiveSportPlayback()) startStreamWatchdog(isLiveSportPlayback() ? 10000 : 60000);
+            if (currentSelectedServer === 'direct' || isLiveSportPlayback()) startStreamWatchdog(isLiveSportPlayback() ? 20000 : 60000);
         }
     });
     video.addEventListener('seeking', () => {
@@ -4521,7 +4523,7 @@ function renderPlayerServerPills() {
                 const isDown = s.status === 'down';
                 const safeLabel = escapeHtml(s.name || s.id);
                 const safeId = escapeHtml(s.id);
-                return `<button type="button" class="in-player-live-pill ${isAct ? 'active' : ''} ${isDown ? 'is-down' : ''}" onclick="changePlayerServer('${safeId}')" title="${safeLabel}">${isAct ? '✓ ' : (isDown ? '✕ ' : '')}${safeLabel}</button>`;
+                return `<button type="button" class="in-player-live-pill ${isAct ? 'active' : ''} ${isDown ? 'is-down' : ''}" onclick="changePlayerServer('${safeId}', true)" title="${safeLabel}">${isAct ? '✓ ' : (isDown ? '✕ ' : '')}${safeLabel}</button>`;
             }).join('');
         } else {
             inPlayerBar.style.display = 'none';
@@ -4530,8 +4532,13 @@ function renderPlayerServerPills() {
     }
 }
 
-function changePlayerServer(serverId) {
+function changePlayerServer(serverId, isManual = false) {
     hideBuffering();
+    if (isManual) {
+        _liveFailedServerIds.delete(serverId);
+        const manualItem = (_testedServersList || []).find(s => s.id === serverId);
+        if (manualItem) manualItem.status = 'healthy';
+    }
     const video = getCinemaVideoElement();
     const iframe = document.getElementById('cinemaIframe');
     const plyrEl = document.querySelector('#videoStage .plyr');
