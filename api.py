@@ -4304,7 +4304,12 @@ def _rewrite_sports_m3u8(text: str, base_upstream_url: str = "", ref: str = "", 
                 lines.append("/api/sports/nuvio" + s)
             elif s.startswith("/proxy/"):
                 lines.append("/api/sports" + s)
-            elif s.startswith("http://") or s.startswith("https://"):
+            elif s.startswith("https://stream.nuviosports.xyz/"):
+                # Direct HTTPS CORS-enabled segment/stream — zero VPS hop
+                lines.append(s)
+            elif base_upstream_url and (s.startswith("http://") or s.startswith("https://")):
+                lines.append(f"/api/sports/hls?url={urllib.parse.quote(s, safe='')}{extra_qs}")
+            elif s.startswith("http://"):
                 lines.append(f"/api/sports/hls?url={urllib.parse.quote(s, safe='')}{extra_qs}")
             elif base_upstream_url and not s.startswith("/"):
                 abs_u = urllib.parse.urljoin(base_upstream_url, s)
@@ -4324,11 +4329,25 @@ async def _proxy_sports_upstream(request: Request, target_url: str, extra_header
         fwd_headers["User-Agent"] = request.headers["user-agent"]
 
     client = get_stream_proxy_client()
-    try:
-        req = client.build_request("GET", target_url, headers=fwd_headers)
-        upstream = await client.send(req, stream=True)
-    except Exception as exc:
-        raise HTTPException(status_code=502, detail=f"Live sports stream unavailable: {exc}")
+    upstream = None
+    last_exc = None
+    for attempt in range(3):
+        try:
+            req = client.build_request("GET", target_url, headers=fwd_headers)
+            upstream = await client.send(req, stream=True)
+            if upstream.status_code == 503 and "nuviosports.xyz" in target_url and attempt < 2:
+                await upstream.aclose()
+                await asyncio.sleep(1.5)
+                continue
+            break
+        except Exception as exc:
+            last_exc = exc
+            if attempt < 2 and "nuviosports.xyz" in target_url:
+                await asyncio.sleep(1.0)
+                continue
+            raise HTTPException(status_code=502, detail=f"Live sports stream unavailable: {exc}")
+    if upstream is None:
+        raise HTTPException(status_code=502, detail=f"Live sports stream unavailable: {last_exc}")
 
     ctype = (upstream.headers.get("content-type") or "").lower()
     is_m3u8 = ("mpegurl" in ctype) or target_url.split("?")[0].endswith(".m3u8") or "/stream/" in target_url.split("?")[0]
@@ -4699,8 +4718,10 @@ async def resolve_live_sports_streams(channel_id: str, response: Response):
         elif raw_url.startswith("/"):
             play_url = f"/api/sports/nuvio{raw_url}"
         elif raw_url.startswith("https://stream.nuviosports.xyz/") and not ref and not ua:
-            # Direct CORS-enabled HTTP/3 CDN stream — zero VPS hop
-            play_url = raw_url
+            # Route manifest through /api/sports/hls so any http://IP/hls/*.ts segments are
+            # rewritten to HTTPS (preventing browser Mixed Content blocks), while https:// segments stay direct.
+            qs = urllib.parse.urlencode({"url": raw_url})
+            play_url = f"/api/sports/hls?{qs}"
         else:
             qs = urllib.parse.urlencode({"url": raw_url, "ref": ref, "ua": ua})
             play_url = f"/api/sports/hls?{qs}"
