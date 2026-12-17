@@ -1815,23 +1815,22 @@ function setCinemaVideoSource(src, stream, titleText) {
             hlsInstance = new Hls(isLiveStream ? {
                 enableWorker: true,
                 lowLatencyMode: false,
-                startLevel: 0,
-                abrEwmaDefaultEstimate: 350000,
-                capLevelToPlayerSize: true,
                 startFragPrefetch: true,
                 backBufferLength: 20,
-                maxBufferLength: 15,
-                maxMaxBufferLength: 30,
-                maxBufferSize: 30 * 1000 * 1000,
+                maxBufferLength: 25,
+                maxMaxBufferLength: 45,
+                maxBufferSize: 80 * 1000 * 1000,
                 maxBufferHole: 0.5,
                 nudgeOffset: 0.3,
-                nudgeMaxRetry: 5,
+                nudgeMaxRetry: 6,
                 liveSyncDurationCount: 3,
                 liveMaxLatencyDurationCount: 8,
-                manifestLoadingTimeOut: 20000,
-                levelLoadingTimeOut: 20000,
-                fragLoadingTimeOut: 35000,
-                fragLoadingMaxRetry: 3,
+                manifestLoadingTimeOut: 25000,
+                manifestLoadingMaxRetry: 4,
+                manifestLoadingRetryDelay: 1200,
+                levelLoadingTimeOut: 25000,
+                fragLoadingTimeOut: 45000,
+                fragLoadingMaxRetry: 4,
             } : {
                 enableWorker: true,
                 lowLatencyMode: false,
@@ -2261,6 +2260,10 @@ function initPlyr() {
     window.triggerAutoStreamFallback = async function (reason = 'error') {
         const modal = document.getElementById('playerModal');
         if (!modal || !modal.classList.contains('active')) return;
+        if (isLiveSportPlayback()) {
+            switchToNextLiveServer(reason);
+            return;
+        }
         if (!window._failedStreamUrls) window._failedStreamUrls = new Set();
         if (currentPlayingStream && currentPlayingStream.url) {
             window._failedStreamUrls.add(currentPlayingStream.url);
@@ -3085,6 +3088,7 @@ async function tryDirectThenProxy(stream, titleText, seekToTime = 0) {
     if (video) {
         const onDirectError = () => {
             if (_directStreamWorked) return;
+            if (isLiveSportPlayback() || (stream && stream.format === 'HLS')) return;
             console.warn('[MovieVerse] Direct CDN failed — falling back to proxy');
             _directStreamFailed = true;
             const resumeTime = video.currentTime || seekToTime || 0;
@@ -6274,7 +6278,6 @@ async function playLiveSportChannel(channelId, channelName, streamUrl) {
     renderSettingsAudioList([]);
     renderSettingsSubsList([]);
     playInCinemaModal(encodeURIComponent(JSON.stringify(activeStreamList[0])), 0);
-    ensurePlaybackStarted(0);
 }
 
 function renderWatchlistGrid() {
