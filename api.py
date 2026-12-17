@@ -4303,7 +4303,7 @@ def _rewrite_sports_m3u8(text: str, base_upstream_url: str = "", ref: str = "", 
                 lines.append("/api/sports/nuvio" + s)
             elif s.startswith("/proxy/"):
                 lines.append("/api/sports" + s)
-            elif base_upstream_url and (s.startswith("http://") or s.startswith("https://")):
+            elif s.startswith("http://") or s.startswith("https://"):
                 lines.append(f"/api/sports/hls?url={urllib.parse.quote(s, safe='')}{extra_qs}")
             elif base_upstream_url and not s.startswith("/"):
                 abs_u = urllib.parse.urljoin(base_upstream_url, s)
@@ -4336,11 +4336,13 @@ async def _proxy_sports_upstream(request: Request, target_url: str, extra_header
             body_bytes = await upstream.aread()
         finally:
             await upstream.aclose()
+        q_ref = request.query_params.get("referer") or request.query_params.get("ref") or ""
+        q_ua = request.query_params.get("ua") or request.query_params.get("user-agent") or ""
         rewritten = _rewrite_sports_m3u8(
             body_bytes.decode("utf-8", errors="replace"),
             base_upstream_url=str(upstream.url) if rewrite_external else "",
-            ref=(extra_headers or {}).get("Referer", ""),
-            ua=(extra_headers or {}).get("User-Agent", ""),
+            ref=(extra_headers or {}).get("Referer", "") or q_ref,
+            ua=(extra_headers or {}).get("User-Agent", "") or q_ua,
         )
         return Response(
             content=rewritten,
@@ -4499,34 +4501,37 @@ async def get_live_sports_channels(response: Response):
     fallback_live = [c for c in channels if c.get("is_live_event") and c["id"].startswith(dead_prefixes)]
     non_live = [c for c in channels if not c.get("is_live_event")]
 
+    sem = asyncio.Semaphore(6)
+
     async def _has_working_stream(ch: Dict[str, Any]) -> Optional[Dict[str, Any]]:
-        try:
-            t_url = f"{LIVE_SPORTS_URL}/stream/tv/{urllib.parse.quote(ch['id'], safe='')}.json"
-            async with httpx.AsyncClient(timeout=5.0) as c_client:
-                rr = await c_client.get(t_url)
-                if rr.status_code == 200:
-                    st_list = rr.json().get("streams") or []
-                    if len(st_list) > 0:
-                        return ch
-        except Exception:
-            pass
-        return None
+        async with sem:
+            try:
+                t_url = f"{LIVE_SPORTS_URL}/stream/tv/{urllib.parse.quote(ch['id'], safe='')}.json"
+                async with httpx.AsyncClient(timeout=2.5) as c_client:
+                    rr = await c_client.get(t_url)
+                    if rr.status_code == 200:
+                        st_list = rr.json().get("streams") or []
+                        if len(st_list) > 0:
+                            return ch
+            except Exception:
+                pass
+            return None
 
     verified_live: List[Dict[str, Any]] = []
     if primary_live:
-        checked = await asyncio.gather(*[_has_working_stream(c) for c in primary_live[:35]])
+        checked = await asyncio.gather(*[_has_working_stream(c) for c in primary_live[:15]])
         verified_live = [c for c in checked if c is not None]
 
-    # If primary sources yielded fewer than 10 live matches, also probe dlv/cdn_daddy major sports
-    if len(verified_live) < 10 and fallback_live:
+    # If primary sources yielded fewer than 8 live matches, probe top dlv/cdn_daddy major sports gently
+    if len(verified_live) < 8 and fallback_live:
         priority_sports = {"CRICKET", "FOOTBALL", "BASKETBALL", "MOTORSPORT", "MMA", "TENNIS"}
         fallback_sorted = sorted(
             fallback_live,
             key=lambda x: (0 if str(x.get("sport", "")).upper() in priority_sports else 1),
         )
-        checked_fb = await asyncio.gather(*[_has_working_stream(c) for c in fallback_sorted[:25]])
+        checked_fb = await asyncio.gather(*[_has_working_stream(c) for c in fallback_sorted[:8]])
         for item in checked_fb:
-            if item is not None and len(verified_live) < 25:
+            if item is not None and len(verified_live) < 16:
                 verified_live.append(item)
 
     # Enrich 24/7 Sports TV with curated direct HTTPS channels from iptv-org sports.m3u
@@ -4556,7 +4561,7 @@ async def get_live_sports_channels(response: Response):
         "categories": categories_set,
         "channels": channels,
     }
-    app_cache.set("sports:nuvio_catalog_v2", res, ttl=60)
+    app_cache.set("sports:nuvio_catalog_v2", res, ttl=180)
     return res
 
 
@@ -4649,9 +4654,9 @@ async def resolve_live_sports_streams(channel_id: str, response: Response):
             "streams": [
                 {
                     "id": "direct",
-                    "name": "S1 · Direct CDN (Fastest)",
-                    "source": "S1 · Direct CDN (Fastest)",
-                    "url": direct_u,
+                    "name": "S1 · Proxy Relay (HD Live)",
+                    "source": "S1 · Proxy Relay (HD Live)",
+                    "url": f"/api/sports/hls?{qs}",
                     "format": "HLS",
                     "quality": "1080p Live",
                     "quality_value": 1080,
@@ -4659,9 +4664,9 @@ async def resolve_live_sports_streams(channel_id: str, response: Response):
                 },
                 {
                     "id": "direct_2",
-                    "name": "S2 · Proxy Relay (Backup)",
-                    "source": "S2 · Proxy Relay (Backup)",
-                    "url": f"/api/sports/hls?{qs}",
+                    "name": "S2 · Direct CDN",
+                    "source": "S2 · Direct CDN",
+                    "url": direct_u,
                     "format": "HLS",
                     "quality": "HD Live",
                     "quality_value": 720,
@@ -4780,13 +4785,23 @@ async def resolve_live_sports_streams(channel_id: str, response: Response):
     # If still < 2 servers, append Proxy Relay backup for the primary stream so auto-failover always has a backup
     if len(out) == 1 and out[0].get("url"):
         u0 = out[0]["url"]
+        backup_u = ""
         if u0.startswith("http://") or u0.startswith("https://"):
             qs_b = urllib.parse.urlencode({"url": u0})
+            backup_u = f"/api/sports/hls?{qs_b}"
+        elif "/api/sports/nuvio/api/manifest.m3u8?" in u0:
+            q_parts = urllib.parse.parse_qs(u0.split("?", 1)[1])
+            inner_u = (q_parts.get("url") or [""])[0]
+            inner_ref = (q_parts.get("referer") or q_parts.get("ref") or [""])[0]
+            if _is_safe_public_sports_url(inner_u):
+                qs_b = urllib.parse.urlencode({"url": inner_u, "ref": inner_ref})
+                backup_u = f"/api/sports/hls?{qs_b}"
+        if backup_u:
             out.append({
                 "id": "direct_2",
-                "name": "S2 · Proxy Relay (Backup)",
-                "source": "S2 · Proxy Relay (Backup)",
-                "url": f"/api/sports/hls?{qs_b}",
+                "name": "S2 · Direct HLS Relay (Backup)",
+                "source": "S2 · Direct HLS Relay (Backup)",
+                "url": backup_u,
                 "format": out[0].get("format", "HLS"),
                 "quality": "HD Live",
                 "quality_value": 720,
