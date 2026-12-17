@@ -4553,6 +4553,67 @@ async def resolve_live_sports_streams(channel_id: str, response: Response):
         if len(out) >= 6:
             break
 
+    # If upstream returned only 1 HLS master playlist, extract quality-locked server options
+    # (e.g. Fast Low-Data 360p / Smooth HD) so users can switch away from buffering 1080p immediately.
+    if len(out) == 1 and out[0].get("format") == "HLS" and raw_streams:
+        try:
+            first_raw = str(raw_streams[0].get("url") or "").strip()
+            if _is_safe_public_sports_url(first_raw):
+                bh0 = raw_streams[0].get("behaviorHints") or {}
+                hdr0 = (bh0.get("proxyHeaders") or {}).get("request") or {}
+                fetch_hdrs = {
+                    "User-Agent": hdr0.get("User-Agent") or hdr0.get("user-agent") or "Mozilla/5.0",
+                }
+                ref0 = hdr0.get("Referer") or hdr0.get("referer") or ""
+                if ref0:
+                    fetch_hdrs["Referer"] = ref0
+                ua0 = hdr0.get("User-Agent") or hdr0.get("user-agent") or ""
+                async with httpx.AsyncClient(timeout=3.5, follow_redirects=True) as client:
+                    mr = await client.get(first_raw, headers=fetch_hdrs)
+                if mr.status_code == 200 and "#EXT-X-STREAM-INF" in mr.text:
+                    variants = []
+                    lines = mr.text.splitlines()
+                    for idx, ln in enumerate(lines):
+                        if ln.startswith("#EXT-X-STREAM-INF"):
+                            bw = 0
+                            res_label = ""
+                            m_bw = re.search(r"BANDWIDTH=(\d+)", ln)
+                            if m_bw:
+                                bw = int(m_bw.group(1))
+                            m_res = re.search(r"RESOLUTION=\d+x(\d+)", ln)
+                            if m_res:
+                                res_label = f"{m_res.group(1)}p"
+                            # Find next non-comment line
+                            for j in range(idx + 1, len(lines)):
+                                cand = lines[j].strip()
+                                if cand and not cand.startswith("#"):
+                                    abs_u = urllib.parse.urljoin(str(mr.url), cand)
+                                    if _is_safe_public_sports_url(abs_u):
+                                        variants.append((bw, res_label or "SD", abs_u))
+                                    break
+                    if len(variants) >= 2:
+                        variants.sort(key=lambda x: x[0])
+                        low_bw, low_lbl, low_u = variants[min(1, len(variants) - 2)]
+                        mid_bw, mid_lbl, mid_u = variants[len(variants) // 2]
+                        picks = [("Fast Low-Data", low_lbl, low_u)]
+                        if mid_u != low_u:
+                            picks.append(("Smooth HD", mid_lbl, mid_u))
+                        for tag, qlbl, qu in picks:
+                            s_num = len(out) + 1
+                            qs_v = urllib.parse.urlencode({"url": qu, "ref": ref0, "ua": ua0})
+                            out.append({
+                                "id": f"direct_{s_num}",
+                                "name": f"S{s_num} · {tag} ({qlbl})",
+                                "source": f"S{s_num} · {tag} ({qlbl})",
+                                "url": f"/api/sports/hls?{qs_v}",
+                                "format": "HLS",
+                                "quality": f"{qlbl} Live",
+                                "quality_value": int(qlbl.rstrip("p")) if qlbl.rstrip("p").isdigit() else 480,
+                                "isLive": True,
+                            })
+        except Exception:
+            pass
+
     return {"channel_id": channel_id, "count": len(out), "streams": out}
 
 

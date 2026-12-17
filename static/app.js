@@ -1757,6 +1757,9 @@ function setCinemaVideoSource(src, stream, titleText) {
             hlsInstance = new Hls(isLiveStream ? {
                 enableWorker: true,
                 lowLatencyMode: false,
+                startLevel: 0,
+                abrEwmaDefaultEstimate: 350000,
+                capLevelToPlayerSize: true,
                 startFragPrefetch: true,
                 backBufferLength: 20,
                 maxBufferLength: 15,
@@ -2124,10 +2127,12 @@ function initPlyr() {
         }
     });
     video.addEventListener('seeking', () => {
-        if (Math.abs((video.currentTime || 0) - (_lastObservedTime || 0)) > 1.5) {
+        const isLiveSport = Boolean(currentPlayingSubjectId && String(currentPlayingSubjectId).startsWith('sport_'));
+        if (!isLiveSport && (_lastObservedTime || 0) > 1 && Math.abs((video.currentTime || 0) - (_lastObservedTime || 0)) > 1.5) {
             showBuffering('Seeking...');
         }
     });
+    video.addEventListener('seeked', hideBuffering);
     video.addEventListener('playing', () => { hideBuffering(); clearStartupWatchdog(); clearStreamWatchdog(); });
     video.addEventListener('canplay', () => { hideBuffering(); clearStartupWatchdog(); });
     video.addEventListener('canplaythrough', () => { hideBuffering(); clearStartupWatchdog(); });
@@ -2148,10 +2153,12 @@ function initPlyr() {
     });
     plyrInstance.on('seeking', () => {
         const vid = getCinemaVideoElement();
-        if (vid && Math.abs((vid.currentTime || 0) - (_lastObservedTime || 0)) > 1.5) {
+        const isLiveSport = Boolean(currentPlayingSubjectId && String(currentPlayingSubjectId).startsWith('sport_'));
+        if (!isLiveSport && vid && (_lastObservedTime || 0) > 1 && Math.abs((vid.currentTime || 0) - (_lastObservedTime || 0)) > 1.5) {
             showBuffering('Seeking...');
         }
     });
+    plyrInstance.on('seeked', hideBuffering);
 
     plyrInstance.on('timeupdate', () => {
         hideBuffering();
@@ -2497,9 +2504,17 @@ function renderInPlayerServerDropdown() {
     const dd = document.getElementById('inPlayerServerDropdown');
     if (!dd) return;
 
-    const servers = [{ id: 'direct', name: 'Server 1 (Direct)', status: 'healthy', type: 'direct' }];
+    const servers = (Array.isArray(_testedServersList) && _testedServersList.length > 0)
+        ? _testedServersList
+        : [{ id: 'direct', name: '⚡ S1 Direct', status: 'healthy', type: 'direct' }];
+    const activeId = currentSelectedServer || 'direct';
+
     dd.innerHTML = servers.map(s => {
-        return `<button class="server-opt-btn active" onclick="toggleInPlayerServerDropdown(null); changePlayerServer('direct')"><span style="color:#22c55e;font-size:10px;">●</span> ⚡ S1 Direct ✓</button>`;
+        const isAct = s.id === activeId;
+        const dotColor = s.status === 'down' ? '#ef4444' : (s.status === 'slow' ? '#f59e0b' : '#22c55e');
+        const safeLabel = escapeHtml(s.name || s.id);
+        const safeId = escapeHtml(s.id);
+        return `<button class="server-opt-btn ${isAct ? 'active' : ''}" onclick="toggleInPlayerServerDropdown(null); changePlayerServer('${safeId}')"><span style="color:${dotColor};font-size:10px;">●</span> ${safeLabel}${isAct ? ' ✓' : ''}</button>`;
     }).join('');
 }
 
@@ -4412,12 +4427,22 @@ function renderPlayerServerPills() {
     const wrap = document.getElementById('playerServerPills');
     if (!wrap) return;
 
-    wrap.innerHTML = `
-        <button type="button" class="server-pill-tab active" onclick="changePlayerServer('direct')" title="Server 1: Direct 1080p Stream">
-            <span class="server-pill-active-dot"></span>
-            <span>⚡ S1 Direct</span>
-        </button>
-    `;
+    const servers = (Array.isArray(_testedServersList) && _testedServersList.length > 0)
+        ? _testedServersList
+        : [{ id: 'direct', name: '⚡ S1 Direct', status: 'healthy', type: 'direct' }];
+    const activeId = currentSelectedServer || 'direct';
+
+    wrap.innerHTML = servers.map(s => {
+        const isAct = s.id === activeId;
+        const safeLabel = escapeHtml(s.name || s.id);
+        const safeId = escapeHtml(s.id);
+        return `
+            <button type="button" class="server-pill-tab ${isAct ? 'active' : ''}" onclick="changePlayerServer('${safeId}')" title="${safeLabel}">
+                ${isAct ? '<span class="server-pill-active-dot"></span>' : ''}
+                <span>${safeLabel}</span>
+            </button>
+        `;
+    }).join('');
 }
 
 function changePlayerServer(serverId) {
@@ -4462,11 +4487,16 @@ function changePlayerServer(serverId) {
         if (plyrEl) plyrEl.style.display = '';
         if (video) video.style.display = 'block';
         if (customControls) customControls.style.display = 'flex';
+        const s1Entry = (_testedServersList || []).find(s => s.id === 'direct');
+        if (s1Entry && s1Entry.stream_meta) {
+            currentPlayingStream = s1Entry.stream_meta;
+        }
+        const s1Label = (s1Entry && s1Entry.name) ? s1Entry.name : '⚡ S1 Direct';
         if (serverBadge) {
-            serverBadge.textContent = '⚡ S1 Direct ▾';
+            serverBadge.textContent = `${s1Label} ▾`;
             serverBadge.className = 'in-player-badge badge-server in-player-server-btn';
         }
-        safeText('settingsValServer', 'Server 1 (Direct)');
+        safeText('settingsValServer', s1Label);
 
         if (currentPlayingStream) {
             tryDirectThenProxy(currentPlayingStream, activeMediaMeta?.title, resumeSec);
@@ -4474,7 +4504,7 @@ function changePlayerServer(serverId) {
             if (resumeSec > 0) video.currentTime = resumeSec;
             video.play().catch(() => { });
         }
-        showToast('Switched to Server 1 (MovieVerse Direct 1080p)');
+        showToast(`Switched to ${s1Label}`);
         renderSettingsServerList(_testedServersList, 'direct');
         renderInPlayerServerDropdown();
         renderPlayerServerPills();
