@@ -4556,9 +4556,31 @@ async def resolve_live_sports_streams(channel_id: str, response: Response):
     return {"channel_id": channel_id, "count": len(out), "streams": out}
 
 
+def _is_safe_public_sports_url(url: str) -> bool:
+    if not url or not (url.startswith("http://") or url.startswith("https://")):
+        return False
+    try:
+        parsed = urllib.parse.urlsplit(url)
+        hostname = (parsed.hostname or "").lower().strip()
+        if not hostname or hostname in ("localhost", "127.0.0.1", "0.0.0.0", "::1"):
+            return False
+        addr_info = socket.getaddrinfo(hostname, None)
+        for entry in addr_info:
+            ip = ipaddress.ip_address(entry[4][0])
+            if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved or ip.is_multicast:
+                return False
+        return True
+    except Exception:
+        return False
+
+
 @app.get("/api/sports/hls")
 async def proxy_live_sports_hls(request: Request, url: str = Query(...), ref: str = "", ua: str = ""):
-    if not is_safe_proxy_url(url):
+    stripped = _strip_nuvio_origin(url)
+    if stripped is not None:
+        target = f"{LIVE_SPORTS_URL}{stripped}"
+        return await _proxy_sports_upstream(request, target)
+    if not _is_safe_public_sports_url(url):
         raise HTTPException(status_code=400, detail="Unsafe URL")
     hdrs: Dict[str, str] = {}
     if ref:
