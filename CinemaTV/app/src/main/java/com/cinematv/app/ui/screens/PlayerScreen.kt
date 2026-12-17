@@ -1,5 +1,6 @@
 package com.cinematv.app.ui.screens
 
+import com.cinematv.app.player.TvUpscaleEffects
 import android.graphics.Bitmap
 import android.graphics.Color as AndroidColor
 import android.media.MediaMetadataRetriever
@@ -519,11 +520,31 @@ fun PlayerScreen(
         else -> "Fit"
     }
 
-    LaunchedEffect(tvUpscaleEnhanced, resizeMode) {
-        exoPlayer.videoScalingMode = if (tvUpscaleEnhanced || resizeMode == AspectRatioFrameLayout.RESIZE_MODE_ZOOM) {
+    LaunchedEffect(resizeMode) {
+        exoPlayer.videoScalingMode = if (resizeMode == AspectRatioFrameLayout.RESIZE_MODE_ZOOM) {
             C.VIDEO_SCALING_MODE_SCALE_TO_FIT_WITH_CROPPING
         } else {
             C.VIDEO_SCALING_MODE_SCALE_TO_FIT
+        }
+    }
+
+    var appliedUpscaleState by remember { mutableStateOf<Boolean?>(null) }
+    LaunchedEffect(tvUpscaleEnhanced) {
+        if (appliedUpscaleState == tvUpscaleEnhanced) return@LaunchedEffect
+        val isInitial = (appliedUpscaleState == null)
+        appliedUpscaleState = tvUpscaleEnhanced
+        runCatching {
+            val wasActive = !isInitial && exoPlayer.playbackState != Player.STATE_IDLE
+            val resumePos = if (wasActive) exoPlayer.currentPosition.coerceAtLeast(0L) else 0L
+            val wasPlaying = if (wasActive) exoPlayer.playWhenReady else false
+            exoPlayer.setVideoEffects(
+                if (tvUpscaleEnhanced) TvUpscaleEffects.createEffects() else emptyList(),
+            )
+            if (wasActive) {
+                exoPlayer.prepare()
+                if (resumePos > 0L) exoPlayer.seekTo(resumePos)
+                exoPlayer.playWhenReady = wasPlaying
+            }
         }
     }
 
