@@ -4493,20 +4493,162 @@ async def get_live_sports_channels(response: Response):
     _add_metas(up_metas, False, True, "Upcoming Matches")
     _add_metas(net_metas, False, False, "24/7 Sports TV")
 
+    # Filter out known dead VPS-blocked scrapers (cdn_daddy / dlv) from Live,
+    # and pre-verify remaining live events so users never click dead Live cards.
+    dead_prefixes = ("nuvio_sport_cdn_daddy:", "nuvio_sport_dlv_event_")
+    live_candidates = [c for c in channels if c.get("is_live_event") and not c["id"].startswith(dead_prefixes)]
+    non_live = [c for c in channels if not c.get("is_live_event")]
+
+    async def _has_working_stream(ch: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+        try:
+            t_url = f"{LIVE_SPORTS_URL}/stream/tv/{urllib.parse.quote(ch['id'], safe='')}.json"
+            async with httpx.AsyncClient(timeout=3.5) as c_client:
+                rr = await c_client.get(t_url)
+                if rr.status_code == 200:
+                    st_list = rr.json().get("streams") or []
+                    if len(st_list) > 0:
+                        return ch
+        except Exception:
+            pass
+        return None
+
+    verified_live: List[Dict[str, Any]] = []
+    if live_candidates:
+        checked = await asyncio.gather(*[_has_working_stream(c) for c in live_candidates[:25]])
+        verified_live = [c for c in checked if c is not None]
+
+    # Enrich 24/7 Sports TV with curated direct HTTPS channels from iptv-org sports.m3u
+    iptv_channels = await _get_iptv_org_sports_channels()
+    for ic in iptv_channels:
+        if ic["id"] not in seen_ids:
+            seen_ids.add(ic["id"])
+            non_live.append(ic)
+            if "24/7 Sports TV" not in categories_set:
+                categories_set.append("24/7 Sports TV")
+
+    channels = verified_live + non_live
+
     res = {
         "available": True,
-        "provider": "nuvio-live-sports",
+        "provider": "nuvio-live-sports+iptv-org",
         "count": len(channels),
         "categories": categories_set,
         "channels": channels,
     }
-    app_cache.set("sports:nuvio_catalog_v2", res, ttl=30)
+    app_cache.set("sports:nuvio_catalog_v2", res, ttl=60)
     return res
+
+
+async def _get_iptv_org_sports_channels() -> List[Dict[str, Any]]:
+    cached = app_cache.get("sports:iptv_org_list")
+    if isinstance(cached, list):
+        return cached
+
+    m3u_url = "https://iptv-org.github.io/iptv/categories/sports.m3u"
+    try:
+        async with httpx.AsyncClient(timeout=8.0, follow_redirects=True) as client:
+            r = await client.get(m3u_url, headers={"User-Agent": "Mozilla/5.0"})
+            if r.status_code != 200:
+                return []
+            text = r.text
+    except Exception:
+        return []
+
+    priority_kw = (
+        "bein", "dubai", "abu dhabi", "ksa", "saudi", "alkass", "red bull",
+        "fifa", "cricket", "football", "soccer", "trt spor", "a spor",
+        "supersport", "olympic", "5gold", "5live", "5sport", "5plus", "arena",
+        "motorsport", "racing", "tennis", "golf", "nhl", "nba",
+    )
+    lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
+    out: List[Dict[str, Any]] = []
+    url_map: Dict[str, str] = {}
+    for idx in range(len(lines) - 1):
+        if not lines[idx].startswith("#EXTINF"):
+            continue
+        stream_u = lines[idx + 1]
+        if not stream_u.startswith("https://"):
+            continue
+        info_line = lines[idx]
+        name = info_line.split(",", 1)[-1].strip() if "," in info_line else "Sports TV"
+        if not any(k in name.lower() for k in priority_kw):
+            continue
+        logo_m = re.search(r'tvg-logo="([^"]+)"', info_line)
+        logo = logo_m.group(1).strip() if logo_m else ""
+        cid = f"iptv_sports_{len(out) + 1}_{re.sub(r'[^a-z0-9]+', '_', name.lower()).strip('_')[:32]}"
+        url_map[cid] = stream_u
+        out.append({
+            "id": cid,
+            "name": f"📺 {name}",
+            "raw_name": name,
+            "group": "24/7 Sports TV",
+            "sport": "24/7 Sports TV",
+            "status": "channel",
+            "team1": "",
+            "team2": "",
+            "logo1": "",
+            "logo2": "",
+            "league": "24/7 Live Sports TV",
+            "league_logo": logo,
+            "match_time": "24/7 LIVE",
+            "channel_name": name,
+            "match": "24/7 Direct HD Feed",
+            "logo": logo,
+            "poster": logo,
+            "is_live_event": False,
+            "is_upcoming": False,
+            "stream_url": f"/api/sports/resolve/{cid}",
+            "servers": [{"id": "direct", "name": "S1 · Direct CDN", "stream_url": f"/api/sports/resolve/{cid}"}],
+        })
+        if len(out) >= 60:
+            break
+
+    app_cache.set("sports:iptv_org_urls", url_map, ttl=3600)
+    app_cache.set("sports:iptv_org_list", out, ttl=3600)
+    return out
 
 
 @app.get("/api/sports/resolve/{channel_id}")
 async def resolve_live_sports_streams(channel_id: str, response: Response):
     response.headers["Cache-Control"] = "no-store"
+
+    # Direct 24/7 Sports TV channel from iptv-org
+    if channel_id.startswith("iptv_sports_"):
+        url_map = app_cache.get("sports:iptv_org_urls")
+        if not isinstance(url_map, dict):
+            await _get_iptv_org_sports_channels()
+            url_map = app_cache.get("sports:iptv_org_urls") or {}
+        direct_u = url_map.get(channel_id)
+        if not direct_u:
+            return {"streams": [], "error": "Channel not found"}
+        qs = urllib.parse.urlencode({"url": direct_u})
+        return {
+            "channel_id": channel_id,
+            "count": 2,
+            "streams": [
+                {
+                    "id": "direct",
+                    "name": "S1 · Direct CDN (Fastest)",
+                    "source": "S1 · Direct CDN (Fastest)",
+                    "url": direct_u,
+                    "format": "HLS",
+                    "quality": "1080p Live",
+                    "quality_value": 1080,
+                    "isLive": True,
+                },
+                {
+                    "id": "direct_2",
+                    "name": "S2 · Proxy Relay (Backup)",
+                    "source": "S2 · Proxy Relay (Backup)",
+                    "url": f"/api/sports/hls?{qs}",
+                    "format": "HLS",
+                    "quality": "HD Live",
+                    "quality_value": 720,
+                    "isLive": True,
+                },
+            ],
+        }
+
     target = f"{LIVE_SPORTS_URL}/stream/tv/{urllib.parse.quote(channel_id, safe='')}.json"
     try:
         async with httpx.AsyncClient(timeout=18.0) as client:
