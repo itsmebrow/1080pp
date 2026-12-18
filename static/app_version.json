@@ -1,9 +1,9 @@
 {
-  "version": "1.5.20",
-  "version_code": 54,
+  "version": "1.5.19",
+  "version_code": 53,
   "download_url": "https://movieverse.click/download/app",
   "cdn_download_url": "https://movieverse.click/download/app",
-  "fallback_url": "https://github.com/nibbleplus1-a11y/MovieBox/releases/download/v1.5.20/MovieVerse.apk",
-  "changelog": "✨ v1.5.20: Fixed 'Fetch request has been canceled' timeout on Tier-2 movies & series (La La Land, Game of Thrones, Dhamaal 4, Drishyam 2).",
+  "fallback_url": "https://github.com/nibbleplus1-a11y/MovieBox/releases/download/v1.5.19/MovieVerse.apk",
+  "changelog": "✨ v1.5.19: Fixed silent audio on Tier-2/Game of Thrones (MP4/AAC priority + unmute fix), restored all audio dubs, Post-Roll & Pause Smartlink ads.",
   "force_update": false
 }
