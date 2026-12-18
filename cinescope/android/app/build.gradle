@@ -124,10 +124,18 @@ android {
             keyPassword 'android'
         }
         release {
-            storeFile file('release.keystore')
-            storePassword 'movieverse2026'
-            keyAlias 'movieverse'
-            keyPassword 'movieverse2026'
+            def relKs = file('release.keystore')
+            if (relKs.exists()) {
+                storeFile relKs
+                storePassword 'movieverse2026'
+                keyAlias 'movieverse'
+                keyPassword 'movieverse2026'
+            } else {
+                storeFile file('debug.keystore')
+                storePassword 'android'
+                keyAlias 'androiddebugkey'
+                keyPassword 'android'
+            }
         }
     }
     buildTypes {
@@ -155,7 +163,9 @@ android {
     }
     externalNativeBuild {
         cmake {
-            buildStagingDirectory file("E:/cxx")
+            if (System.getProperty('os.name').toLowerCase().contains('windows')) {
+                buildStagingDirectory file("E:/cxx")
+            }
         }
     }
 }
