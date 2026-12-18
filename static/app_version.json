@@ -1,9 +1,9 @@
 {
-  "version": "1.6.0",
-  "version_code": 55,
+  "version": "1.5.20",
+  "version_code": 54,
   "download_url": "https://movieverse.click/download/app",
   "cdn_download_url": "https://movieverse.click/download/app",
-  "fallback_url": "https://github.com/nibbleplus1-a11y/MovieBox/releases/latest/download/MovieVerse.apk",
-  "changelog": "🚀 v1.6.0: Live Sports (Sportzfy-style match cards & custom player), Pakistani/Indian/K-Drama regional sections, User Request & Broken-Stream Report system, and AdMob integration.",
-  "force_update": true
+  "fallback_url": "https://github.com/nibbleplus1-a11y/MovieBox/releases/download/v1.5.20/MovieVerse.apk",
+  "changelog": "✨ v1.5.20: Fixed 'Fetch request has been canceled' timeout on Tier-2 movies & series (La La Land, Game of Thrones, Dhamaal 4, Drishyam 2).",
+  "force_update": false
 }

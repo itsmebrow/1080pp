@@ -318,13 +318,13 @@ def get_app_version():
         except Exception:
             pass
     return {
-        "version": "1.6.0",
-        "version_code": 55,
-        "download_url": "https://movieverse.click/cinescope.apk",
-        "cdn_download_url": "https://movieverse.click/cinescope.apk",
-        "fallback_url": "https://github.com/nibbleplus1-a11y/MovieBox/releases/latest/download/MovieVerse.apk",
-        "changelog": "🚀 v1.6.0: Live Sports (Sportzfy-style match cards & custom player), Pakistani/Indian/K-Drama regional sections, User Request & Broken-Stream Report system, and AdMob integration.",
-        "force_update": True,
+        "version": "1.5.20",
+        "version_code": 54,
+        "download_url": "https://movieverse.click/download/app",
+        "cdn_download_url": "https://movieverse.click/download/app",
+        "fallback_url": "https://github.com/nibbleplus1-a11y/MovieBox/releases/download/v1.5.20/MovieVerse.apk",
+        "changelog": "✨ v1.5.20: Fixed 'Fetch request has been canceled' timeout on Tier-2 movies & series (La La Land, Game of Thrones, Dhamaal 4, Drishyam 2).",
+        "force_update": False,
     }
 
 TV_VERSION_FILE = os.path.join(STATIC_DIR, "tv_version.json")
