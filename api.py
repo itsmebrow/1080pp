@@ -4397,7 +4397,7 @@ def _rewrite_nuvio_poster(raw_poster: Optional[str]) -> str:
 
 
 _SPORTS_BLOCKLIST_RE = re.compile(
-    r"\b(draw|show|highlights|preview|press\s+conference|replay|morning\s+football|breakdown|analysis)\b",
+    r"\b(draw|show|highlights|preview|press\s+conference|replay|morning\s+football|breakdown|analysis|israel|israeli|ligat\s+ha'?al|hapoel|maccabi|otef\s+darom|elitzur)\b",
     re.IGNORECASE,
 )
 
@@ -4448,12 +4448,15 @@ def _extract_match_meta(
 
     if (is_live or is_upcoming) and kickoff_ts is not None:
         delta_min = (now_ts - kickoff_ts) / 60.0
-        if -20.0 <= delta_min <= 150.0:
+        # Cricket matches run 4–8 hours (T20/ODI/Test); Football/Basketball run ~2–2.5 hours
+        max_live_min = 480.0 if "CRICKET" in sport.upper() else 150.0
+        if -20.0 <= delta_min <= max_live_min:
             derived_status = "live"
             if delta_min < 0:
                 derived_time = f"Starts in {int(abs(delta_min))}m"
             else:
-                derived_time = f"LIVE · {int(delta_min)}m"
+                mins_in = int(delta_min)
+                derived_time = f"LIVE · {mins_in // 60}h {mins_in % 60}m" if mins_in >= 60 else f"LIVE · {mins_in}m"
         elif delta_min < -20.0:
             derived_status = "upcoming"
             mins_until = int(abs(delta_min))
@@ -4586,13 +4589,13 @@ async def get_live_sports_channels(response: Response):
     _add_metas(up_metas, False, True, "Upcoming Matches")
     _add_metas(net_metas, False, False, "24/7 Sports TV")
 
-    # Sort Live matches by kickoff proximity (freshest fixture first), then major sport priority
+    # Sort Live matches by major sport priority (Cricket/Football first), then freshest kickoff
     now_ts = time.time()
-    priority_sports = {"FOOTBALL": 0, "CRICKET": 1, "MOTORSPORT": 2, "BASKETBALL": 3, "MMA": 4, "TENNIS": 5}
+    priority_sports = {"CRICKET": 0, "FOOTBALL": 1, "MOTORSPORT": 2, "MMA": 3, "BASKETBALL": 4, "TENNIS": 5}
     live_list = [c for c in channels if c.get("is_live_event")]
     live_list.sort(key=lambda c: (
-        abs(now_ts - (c.get("kickoff_ts") or 0)) if c.get("kickoff_ts") else 999999,
         priority_sports.get(str(c.get("sport", "")).upper(), 9),
+        abs(now_ts - (c.get("kickoff_ts") or 0)) if c.get("kickoff_ts") else 999999,
     ))
     non_live = [c for c in channels if not c.get("is_live_event")]
 
