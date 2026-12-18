@@ -16,6 +16,7 @@ import { WatchProgressService, WatchProgressItem } from '../services/watchProgre
 import { AdBannerPlaceholder } from '../components/ads/AdBannerPlaceholder';
 import { SponsoredCard } from '../components/ads/SponsoredCard';
 import { adManager } from '../services/adManager';
+import { SafeAdBanner } from '../components/SafeAdBanner';
 
 const { width } = Dimensions.get('window');
 const HERO_H = 430;
@@ -266,6 +267,9 @@ export default function HomeScreen() {
     { id: 'comedy', title: '😂 Comedy & Romance', icon: 'happy-outline', category: 'Movies', data: (feed as any)?.comedy || [] },
     { id: 'horror', title: '👻 Horror & Mystery', icon: 'skull-outline', category: 'Movies', data: (feed as any)?.horror || [] },
     { id: 'series', title: 'Top TV Series', icon: 'tv-outline', category: 'TV Series', data: feed?.series || [] },
+    { id: 'pakistani_dramas', title: 'Pakistani Dramas', icon: 'heart-outline', category: 'TV Series', data: feed?.pakistani_dramas || [] },
+    { id: 'indian_dramas', title: 'Indian Dramas', icon: 'sparkles-outline', category: 'TV Series', data: feed?.indian_dramas || [] },
+    { id: 'kdrama', title: 'K-Dramas', icon: 'heart-half-outline', category: 'TV Series', data: feed?.kdrama || [] },
     { id: 'anime', title: 'Popular Anime', icon: 'color-wand-outline', category: 'Anime', data: feed?.anime || [] },
     { id: 'anime_series', title: '🔥 Top Anime Series', icon: 'tv-outline', category: 'Anime', data: (feed as any)?.anime_series || [] },
     { id: 'anime_movies', title: '🎬 Iconic Anime Movies', icon: 'film-outline', category: 'Anime', data: (feed as any)?.anime_movies || [] },
@@ -282,7 +286,7 @@ export default function HomeScreen() {
       if (selectedCategory === 'All') return !['anime_series', 'anime_movies', 'anime_classic', 'cartoons'].includes(s.id);
       if (selectedCategory === 'Trending') return ['trending', 'top_rated', 'new_releases'].includes(s.id);
       if (selectedCategory === 'Movies') return ['cinema', 'hollywood', 'action', 'scifi', 'comedy', 'horror', 'bollywood', 'south_indian'].includes(s.id);
-      if (selectedCategory === 'TV Series') return ['series', 'asian_drama'].includes(s.id);
+      if (selectedCategory === 'TV Series') return ['series', 'pakistani_dramas', 'indian_dramas', 'kdrama', 'asian_drama'].includes(s.id);
       if (selectedCategory === 'Anime') return ['anime_series', 'anime_movies', 'anime_classic', 'cartoons'].includes(s.id);
       return true;
     });
@@ -569,6 +573,7 @@ export default function HomeScreen() {
 
         <View style={{ height: 80 }} />
       </ScrollView>
+      <SafeAdBanner placement="browse" />
     </View>
   );
 }

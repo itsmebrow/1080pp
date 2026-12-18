@@ -11,6 +11,7 @@ import { CONFIG } from '../config';
 import { checkForAppUpdate, UpdateInfo } from '../services/updateService';
 import { UpdateModal } from '../components/UpdateModal';
 import { useTVDetect } from '../hooks/useTVDetect';
+import { openPrivacyOptionsForm } from '../services/admobPolicy';
 
 interface SettingsRow {
   icon: keyof typeof Ionicons.glyphMap;
@@ -166,6 +167,17 @@ export default function SettingsScreen() {
           label: 'Privacy Policy',
           subtitle: 'View our privacy practices',
           action: () => openLink('https://www.themoviedb.org/privacy-policy'),
+        },
+        {
+          icon: 'options-outline',
+          label: 'Privacy Options',
+          subtitle: 'Manage ad consent & privacy choices',
+          action: async () => {
+            const opened = await openPrivacyOptionsForm();
+            if (!opened) {
+              Alert.alert('Privacy Options', 'No additional consent options are required in your region.');
+            }
+          },
         },
         {
           icon: 'star-outline',

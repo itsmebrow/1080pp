@@ -10,6 +10,7 @@ import Ionicons from '@expo/vector-icons/Ionicons';
 import { CONFIG } from '../config';
 import { WatchlistService, WatchlistItem } from '../services/watchlist';
 import { resolvePoster } from '../services/api';
+import { SafeAdBanner } from '../components/SafeAdBanner';
 
 const { width } = Dimensions.get('window');
 const CARD_W = (width - 48) / 2;
@@ -226,6 +227,7 @@ export default function WatchlistScreen() {
           renderItem={renderListItem}
         />
       )}
+      <SafeAdBanner placement="browse" />
     </View>
   );
 }

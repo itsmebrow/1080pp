@@ -11,6 +11,7 @@ import { useNavigation } from '@react-navigation/native';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { CONFIG } from '../config';
 import { api, SearchResult, resolvePoster } from '../services/api';
+import { SafeAdBanner } from '../components/SafeAdBanner';
 
 const SEARCH_HISTORY_KEY = '@cinescope_search_history_v1';
 
@@ -315,6 +316,7 @@ export default function SearchScreen() {
           }}
         />
       )}
+      <SafeAdBanner placement="browse" />
     </View>
   );
 }

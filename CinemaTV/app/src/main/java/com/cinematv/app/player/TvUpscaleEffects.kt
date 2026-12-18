@@ -7,37 +7,32 @@ import androidx.media3.common.util.GlProgram
 import androidx.media3.common.util.Size
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.effect.BaseGlShaderProgram
-import androidx.media3.effect.Contrast
 import androidx.media3.effect.GlEffect
 import androidx.media3.effect.GlShaderProgram
-import androidx.media3.effect.HslAdjustment
 
 /**
- * Real-time GPU picture enhancement effects for Android TV (480p/720p -> 1080p/4K):
- * 1) 5-tap unsharp-mask edge sharpening shader
- * 2) Subtle contrast boost (+14%)
- * 3) Subtle color vibrance (+10% saturation)
+ * Single-pass real-time GPU picture enhancement for Android TV:
+ * Combines 5-tap edge sharpening, subtle contrast (+12%), and color vibrance (+10%)
+ * in one fragment shader pass so 720p/1080p playback stays smooth without buffering.
  */
 @UnstableApi
 object TvUpscaleEffects {
-    fun createEffects(sharpness: Float = 0.45f): List<Effect> = listOf(
-        TvSharpenGlEffect(sharpness),
-        Contrast(0.14f),
-        HslAdjustment.Builder().adjustSaturation(10f).build(),
+    fun createEffects(sharpness: Float = 0.40f): List<Effect> = listOf(
+        TvEnhanceSinglePassGlEffect(sharpness),
     )
 }
 
 @UnstableApi
-private class TvSharpenGlEffect(private val sharpness: Float) : GlEffect {
+private class TvEnhanceSinglePassGlEffect(private val sharpness: Float) : GlEffect {
     override fun toGlShaderProgram(context: Context, useHdr: Boolean): GlShaderProgram {
-        return TvSharpenShaderProgram(useHdr, sharpness)
+        return TvEnhanceSinglePassShaderProgram(useHdr, sharpness)
     }
 
     override fun isNoOp(inputWidth: Int, inputHeight: Int): Boolean = sharpness <= 0.01f
 }
 
 @UnstableApi
-private class TvSharpenShaderProgram(
+private class TvEnhanceSinglePassShaderProgram(
     useHdr: Boolean,
     private val sharpness: Float,
 ) : BaseGlShaderProgram(useHdr, 1) {
@@ -107,8 +102,12 @@ private class TvSharpenShaderProgram(
                 vec3 e = texture2D(uTexSampler, vTexSamplingCoord + vec2(uTexelSize.x, 0.0)).rgb;
                 vec3 w = texture2D(uTexSampler, vTexSamplingCoord + vec2(-uTexelSize.x, 0.0)).rgb;
                 vec3 blur = (n + s + e + w) * 0.25;
-                vec3 sharpened = clamp(c.rgb + (c.rgb - blur) * (uSharpness * 2.2), 0.0, 1.0);
-                gl_FragColor = vec4(sharpened, c.a);
+                vec3 rgb = c.rgb + (c.rgb - blur) * (uSharpness * 2.0);
+                // Subtle contrast (+12%) and saturation (+10%) in the same pass
+                rgb = (rgb - 0.5) * 1.12 + 0.5;
+                float luma = dot(rgb, vec3(0.299, 0.587, 0.114));
+                rgb = mix(vec3(luma), rgb, 1.10);
+                gl_FragColor = vec4(clamp(rgb, 0.0, 1.0), c.a);
             }
         """
     }

@@ -6985,12 +6985,64 @@ def get_ads_config():
         },
         "admob": {
             "enabled": True,
-            "app_id": "ca-app-pub-3940256099942544~3347511713",
-            "banner_unit_id": "ca-app-pub-3940256099942544/6300978111",
-            "interstitial_unit_id": "ca-app-pub-3940256099942544/1033173712",
-            "interstitial_frequency": 4
-        }
+            "test_mode": False,
+            "publisher_id": "pub-4732615026257391",
+            "app_id": "ca-app-pub-4732615026257391~9285080492",
+            "banner_browse_unit_id": "ca-app-pub-4732615026257391/6016432672",
+            "banner_detail_unit_id": "ca-app-pub-4732615026257391/5238024272",
+            "interstitial_transition_unit_id": "ca-app-pub-4732615026257391/4771120419",
+            "interstitial_live_preroll_unit_id": "",
+            "interstitial_player_exit_unit_id": "",
+            "interstitial_next_episode_unit_id": "",
+            "tv_interstitial_unit_id": "ca-app-pub-4732615026257391/4771120419",
+            "rewarded_unlock_unit_id": "ca-app-pub-4732615026257391/5071016666",
+            "policy": {
+                "cold_start_grace_seconds": 5,
+                "interstitial_min_gap_seconds": 180,
+                "interstitial_max_per_session": 10,
+                "interstitial_debounce_ms": 400,
+                "player_exit_min_watched_seconds": 180,
+                "player_exit_enabled": False,
+                "banner_refresh_seconds": 60,
+                "player_ads_allowed": False,
+                "live_sports_preroll_only": True,
+                "kids_mode_no_midroll_under_seconds": 300,
+                "ump_consent_required": True,
+                "privacy_policy_url": "https://movieverse.click/privacy",
+                "ads_enabled": True,
+                "interstitials_enabled": True,
+                "banner_enabled": True,
+                "rewarded_enabled": True,
+            },
+        },
     }
+
+
+@app.post("/api/ads/events")
+async def log_ad_event(request: Request):
+    """Lightweight per-placement AdMob telemetry (impressions, shows, no-fills, dismiss timing)."""
+    try:
+        ev = await request.json()
+        if not isinstance(ev, dict):
+            return {"ok": False}
+        entry = {
+            "ts": int(time.time()),
+            "platform": str(ev.get("platform") or "mobile")[:16],
+            "event": str(ev.get("event") or "")[:32],
+            "placement": str(ev.get("placement") or "")[:40],
+            "unit_id": str(ev.get("unit_id") or "")[:64],
+            "dismiss_after_ms": int(ev.get("dismiss_after_ms") or 0),
+            "watched_before_exit_ms": int(ev.get("watched_before_exit_ms") or 0),
+            "next_action": str(ev.get("next_action") or "")[:32],
+        }
+        ev_file = os.path.join(DATA_DIR, "ad_events.jsonl")
+        os.makedirs(DATA_DIR, exist_ok=True)
+        with _file_state_lock:
+            with open(ev_file, "a", encoding="utf-8") as f:
+                f.write(json.dumps(entry) + "\n")
+        return {"ok": True}
+    except Exception:
+        return {"ok": False}
 
 @app.post("/api/ads/config", dependencies=[Depends(verify_admin_access)])
 async def update_ads_config(request: Request):

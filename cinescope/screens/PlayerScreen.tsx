@@ -22,6 +22,7 @@ import { api, MovieCard as MovieCardData } from '../services/api';
 import { downloadManager } from '../services/downloadService';
 import { DownloadFloatingBar } from '../components/downloads/DownloadFloatingBar';
 import { adManager } from '../services/adManager';
+import { requestInterstitial, resetViewingSessionAdState } from '../services/admobPolicy';
 
 const CACHE_KEY = 'movieverse_feed_cache_v2';
 
@@ -32,6 +33,7 @@ export default function PlayerScreen() {
   const { width: screenWidth } = useWindowDimensions();
   // Debounce back-press to prevent accidental double-tap app close
   const lastBackPressRef = useRef<number>(0);
+  const watchStartRef = useRef<number>(Date.now());
 
   const [similarMovies, setSimilarMovies] = useState<MovieCardData[]>([]);
   const [showPrerollAd, setShowPrerollAd] = useState<boolean>(false);
@@ -159,7 +161,20 @@ export default function PlayerScreen() {
   useEffect(() => {
     if ((streamUrl || useIframe) && !loading && !prerollShown) {
       setPrerollShown(true);
-      adManager.canShowPreRoll().then((canShow) => {
+      const isLiveSport = String(currentId || '').startsWith('sport_');
+      const runPreroll = async () => {
+        if (isLiveSport) {
+          sendVideoCommand('if(window.videoEl){ window.videoEl.pause(); }');
+          const shown = await requestInterstitial('live_preroll', {
+            isSpinnerVisible: loading || isBuffering,
+          });
+          if (shown) {
+            setShowPrerollAd(false);
+            sendVideoCommand('if(window.videoEl){ window.videoEl.muted = false; window.videoEl.play(); }');
+            return;
+          }
+        }
+        const canShow = await adManager.canShowPreRoll();
         if (canShow) {
           setShowPrerollAd(true);
           sendVideoCommand('if(window.videoEl){ window.videoEl.pause(); }');
@@ -167,12 +182,13 @@ export default function PlayerScreen() {
           setShowPrerollAd(false);
           sendVideoCommand('if(window.videoEl && window.videoEl.paused){ window.videoEl.play(); }');
         }
-      }).catch(() => {
+      };
+      runPreroll().catch(() => {
         setShowPrerollAd(false);
         sendVideoCommand('if(window.videoEl && window.videoEl.paused){ window.videoEl.play(); }');
       });
     }
-  }, [streamUrl, useIframe, loading, prerollShown, sendVideoCommand]);
+  }, [streamUrl, useIframe, loading, isBuffering, currentId, prerollShown, sendVideoCommand]);
 
   const onCompletePreroll = () => {
     setShowPrerollAd(false);
@@ -182,6 +198,8 @@ export default function PlayerScreen() {
   // Reset preroll gate ONLY when user switches movie or episode (not audio/dub)
   useEffect(() => {
     setPrerollShown(false);
+    watchStartRef.current = Date.now();
+    resetViewingSessionAdState();
   }, [currentId, currentSeason, currentEpisode]);
 
   const onSelectMovie = (m: MovieCardData) => {
@@ -306,8 +324,29 @@ export default function PlayerScreen() {
     triggerExitWithAd();
   };
 
-  const triggerExitWithAd = () => {
+  const handleSwitchEpisode = async (seasonNum: number, epNum: number) => {
     sendVideoCommand('if(window.videoEl){ window.videoEl.pause(); }');
+    await requestInterstitial('next_episode', {
+      episodeIndex: epNum,
+      isSpinnerVisible: loading,
+    });
+    switchEpisode(seasonNum, epNum);
+  };
+
+  const triggerExitWithAd = async () => {
+    sendVideoCommand('if(window.videoEl){ window.videoEl.pause(); }');
+    const watchedSec = Math.max(
+      Math.floor(currentTime || 0),
+      Math.floor((Date.now() - watchStartRef.current) / 1000)
+    );
+    const shown = await requestInterstitial('player_exit', {
+      watchedSeconds: watchedSec,
+      isSpinnerVisible: loading,
+    });
+    if (shown) {
+      handleBack();
+      return;
+    }
     setShowPostrollAd(true);
   };
 
@@ -503,7 +542,7 @@ export default function PlayerScreen() {
         onSwitchQuality={switchQuality}
         onChangeSpeed={changeSpeed}
         onSwitchServer={switchServer}
-        onSwitchEpisode={switchEpisode}
+        onSwitchEpisode={handleSwitchEpisode}
         onSetSheetSeason={setSheetSeason}
         onSelectSubtitle={selectSubtitle}
         onSearchOnlineSubs={searchOnlineSubs}

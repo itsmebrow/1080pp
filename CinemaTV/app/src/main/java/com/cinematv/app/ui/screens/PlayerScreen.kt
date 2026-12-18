@@ -1,6 +1,10 @@
 package com.cinematv.app.ui.screens
 
+import androidx.compose.ui.BiasAlignment
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.foundation.layout.PaddingValues
 import com.cinematv.app.player.TvUpscaleEffects
+import android.app.Activity
 import android.graphics.Bitmap
 import android.graphics.Color as AndroidColor
 import android.media.MediaMetadataRetriever
@@ -124,6 +128,7 @@ fun PlayerScreen(
 ) {
     val state by viewModel.uiState.collectAsState()
     val context = LocalContext.current
+    val activity = context as? Activity
 
     var showControls by remember { mutableStateOf(true) }
     var showQualityMenu by remember { mutableStateOf(false) }
@@ -133,6 +138,7 @@ fun PlayerScreen(
     var subBgIndex by remember { mutableIntStateOf(0) } // 0=Transparent,1=Semi-Black,2=Solid Black
     var subSizeIndex by remember { mutableIntStateOf(1) } // 0=Small,1=Medium,2=Large
     var showPauseAd by remember { mutableStateOf(false) }
+    var wasPauseAdVisible by remember { mutableStateOf(false) }
     val pauseResumeFocus = remember { FocusRequester() }
     var showNextEpisodeOverlay by remember { mutableStateOf(false) }
     var nextEpSecondsLeft by remember { mutableIntStateOf(8) }
@@ -171,6 +177,21 @@ fun PlayerScreen(
     var postrollSecondsLeft by remember { mutableIntStateOf(4) }
     val postrollContinueFocus = remember { FocusRequester() }
 
+    val playEpisodeWithAd: (Int, Int) -> Unit = { targetSeason, targetEp ->
+        if (activity != null) {
+            TvAdManager.requestInterstitial(
+                activity = activity,
+                placement = "next_episode",
+                episodeIndex = targetEp,
+                isLoadingSpinnerVisible = state.loading,
+            ) {
+                onPlayNextEpisode(targetSeason, targetEp)
+            }
+        } else {
+            onPlayNextEpisode(targetSeason, targetEp)
+        }
+    }
+
     LaunchedEffect(showNextEpisodeOverlay) {
         if (showNextEpisodeOverlay) {
             nextEpSecondsLeft = 8
@@ -183,7 +204,7 @@ fun PlayerScreen(
             val nx = state.nextEpisode
             if (nx != null && showNextEpisodeOverlay) {
                 showNextEpisodeOverlay = false
-                onPlayNextEpisode(nx.season, nx.episode)
+                playEpisodeWithAd(nx.season, nx.episode)
             }
         }
     }
@@ -201,6 +222,7 @@ fun PlayerScreen(
     }
 
     LaunchedEffect(subjectId, season, episode) {
+        TvAdManager.resetViewingSessionAdState()
         val adCfg = TvAdManager.getConfig()
         prerollSmartlinkUrl = adCfg.monetag.directLink
             .ifBlank { adCfg.adsterra.directLink }
@@ -210,7 +232,18 @@ fun PlayerScreen(
             .ifBlank { adCfg.videoPreroll.sponsorUrl }
             .ifBlank { adCfg.monetag.directLink }
             .ifBlank { "https://asiafilm.org/4/c59f31c3db10b336a8c574304c2e9b41" }
-        if (TvAdManager.shouldShowPreroll(adCfg)) {
+        val isLiveSport = subjectId.startsWith("sport_")
+        var admobPrerollShown = false
+        if (isLiveSport && activity != null) {
+            TvAdManager.requestInterstitial(
+                activity = activity,
+                placement = "live_preroll",
+                isLoadingSpinnerVisible = false,
+            ) { shown ->
+                admobPrerollShown = shown
+            }
+        }
+        if (!admobPrerollShown && TvAdManager.shouldShowPreroll(adCfg)) {
             TvAdManager.markPrerollShown()
             sponsorName = adCfg.videoPreroll.sponsorName.ifBlank { "MovieVerse Sponsor" }
             prerollSecondsLeft = adCfg.videoPreroll.durationSeconds.coerceIn(3, 10)
@@ -273,8 +306,27 @@ fun PlayerScreen(
 
     val handleExitRequest: () -> Unit = {
         viewModel.saveProgress(subjectId, exoPlayer.currentPosition, exoPlayer.duration)
+        val watchedSec = (exoPlayer.currentPosition / 1000L).toInt().coerceAtLeast(0)
         val adCfg = TvAdManager.getCachedOrDefault()
-        if (!showPostroll && TvAdManager.shouldShowPostroll(adCfg)) {
+        if (activity != null) {
+            exoPlayer.pause()
+            TvAdManager.requestInterstitial(
+                activity = activity,
+                placement = "player_exit",
+                watchedSeconds = watchedSec,
+                isLoadingSpinnerVisible = state.loading,
+            ) { shown ->
+                if (shown) {
+                    onBack()
+                } else if (!showPostroll && TvAdManager.shouldShowPostroll(adCfg)) {
+                    TvAdManager.markPostrollShown()
+                    postrollSecondsLeft = 4
+                    showPostroll = true
+                } else {
+                    onBack()
+                }
+            }
+        } else if (!showPostroll && TvAdManager.shouldShowPostroll(adCfg)) {
             TvAdManager.markPostrollShown()
             exoPlayer.pause()
             postrollSecondsLeft = 4
@@ -369,38 +421,46 @@ fun PlayerScreen(
         if (raw.isBlank()) "" else if (state.useProxy) CinemaApiService.buildProxyStreamUrl(raw) else raw
     }
 
-    LaunchedEffect(seekPreviewActive, seekPreviewTargetMs, seekSourceUrl) {
+    LaunchedEffect(seekPreviewActive, seekSourceUrl) {
         if (!seekPreviewActive || seekSourceUrl.isBlank()) return@LaunchedEffect
-        val bucket = seekPreviewTargetMs / 3000L
-        val cached = seekFrameCache.get(bucket)
-        if (cached != null && !cached.isRecycled) {
-            seekPreviewBitmap = cached
-            return@LaunchedEffect
-        }
-        delay(140L)
-        val bmp = withContext(Dispatchers.IO) {
+        withContext(Dispatchers.IO) {
             val retriever = MediaMetadataRetriever()
+            var initialized = false
             try {
                 val hdrs = mapOf(
                     "Referer" to "https://movie-box.co/",
                     "User-Agent" to "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
                 )
                 retriever.setDataSource(seekSourceUrl, hdrs)
-                val frame = retriever.getFrameAtTime(seekPreviewTargetMs * 1000L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
-                if (frame != null) {
-                    Bitmap.createScaledBitmap(frame, 320, 180, true).also {
-                        if (it !== frame) frame.recycle()
+                initialized = true
+                var lastBucket = -1L
+                while (seekPreviewActive) {
+                    val target = seekPreviewTargetMs
+                    val bucket = target / 3000L
+                    if (bucket != lastBucket) {
+                        lastBucket = bucket
+                        val cached = seekFrameCache.get(bucket)
+                        if (cached != null && !cached.isRecycled) {
+                            withContext(Dispatchers.Main) { seekPreviewBitmap = cached }
+                        } else {
+                            val frame = runCatching {
+                                retriever.getFrameAtTime(target * 1000L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                            }.getOrNull()
+                            if (frame != null) {
+                                val scaled = Bitmap.createScaledBitmap(frame, 320, 180, true).also {
+                                    if (it !== frame) frame.recycle()
+                                }
+                                seekFrameCache.put(bucket, scaled)
+                                withContext(Dispatchers.Main) { seekPreviewBitmap = scaled }
+                            }
+                        }
                     }
-                } else null
+                    delay(120L)
+                }
             } catch (_: Throwable) {
-                null
             } finally {
-                runCatching { retriever.release() }
+                if (initialized) runCatching { retriever.release() } else runCatching { retriever.release() }
             }
-        }
-        if (bmp != null) {
-            seekFrameCache.put(bucket, bmp)
-            seekPreviewBitmap = bmp
         }
     }
 
@@ -497,8 +557,14 @@ fun PlayerScreen(
 
     LaunchedEffect(showPauseAd) {
         if (showPauseAd) {
+            wasPauseAdVisible = true
             delay(80L)
             runCatching { pauseResumeFocus.requestFocus() }
+        } else if (wasPauseAdVisible) {
+            wasPauseAdVisible = false
+            showControls = true
+            delay(80L)
+            runCatching { playPauseFocus.requestFocus() }
         }
     }
 
@@ -894,11 +960,12 @@ fun PlayerScreen(
                         .align(Alignment.TopStart)
                         .fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                    horizontalArrangement = Arrangement.spacedBy(16.dp),
                 ) {
                     Row(
+                        modifier = Modifier.weight(1f),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(14.dp),
                     ) {
                         IconButton(
                             onClick = handleExitRequest,
@@ -911,15 +978,18 @@ fun PlayerScreen(
                         ) {
                             Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back")
                         }
-                        Column {
+                        Column(modifier = Modifier.weight(1f)) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
                                 Text(
                                     text = state.title.ifBlank { title },
-                                    style = MaterialTheme.typography.headlineMedium,
+                                    style = MaterialTheme.typography.titleLarge,
                                     color = CinemaColors.TextPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false),
                                 )
                                 if (!state.contentRating.isNullOrBlank()) {
                                     Text(
@@ -927,6 +997,7 @@ fun PlayerScreen(
                                         style = MaterialTheme.typography.labelMedium,
                                         color = Color.White,
                                         fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
                                         modifier = Modifier
                                             .clip(RoundedCornerShape(6.dp))
                                             .background(Color(0xFFDC2626))
@@ -936,9 +1007,10 @@ fun PlayerScreen(
                             }
                             if (type.equals("series", ignoreCase = true) || season > 0) {
                                 Text(
-                                    text = "Season $season • Episode $episode",
+                                    text = "S$season • E$episode",
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = CinemaColors.ElectricCyan,
+                                    maxLines = 1,
                                 )
                             }
                             if (!state.resolvedLanguage.isNullOrBlank()) {
@@ -946,12 +1018,15 @@ fun PlayerScreen(
                                     text = "Audio: ${state.resolvedLanguage}",
                                     style = MaterialTheme.typography.labelMedium,
                                     color = CinemaColors.GoldAccent,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
                                 )
                             }
                         }
                     }
 
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        val compactPad = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
                         Button(
                             onClick = {
                                 resizeMode = when (resizeMode) {
@@ -960,6 +1035,7 @@ fun PlayerScreen(
                                     else -> AspectRatioFrameLayout.RESIZE_MODE_FIT
                                 }
                             },
+                            contentPadding = compactPad,
                             colors = ButtonDefaults.colors(
                                 containerColor = CinemaColors.GlassSurface,
                                 contentColor = CinemaColors.TextPrimary,
@@ -968,9 +1044,9 @@ fun PlayerScreen(
                             ),
                             shape = ButtonDefaults.shape(RoundedCornerShape(8.dp)),
                         ) {
-                            Icon(Icons.Rounded.AspectRatio, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(scaleLabel)
+                            Icon(Icons.Rounded.AspectRatio, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(5.dp))
+                            Text(scaleLabel, maxLines = 1, softWrap = false)
                         }
 
                         Button(
@@ -978,6 +1054,7 @@ fun PlayerScreen(
                                 showQualityMenu = !showQualityMenu
                                 showSubtitleMenu = false
                             },
+                            contentPadding = compactPad,
                             colors = ButtonDefaults.colors(
                                 containerColor = CinemaColors.GlassSurface,
                                 contentColor = CinemaColors.TextPrimary,
@@ -986,9 +1063,9 @@ fun PlayerScreen(
                             ),
                             shape = ButtonDefaults.shape(RoundedCornerShape(8.dp)),
                         ) {
-                            Icon(Icons.Rounded.HighQuality, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(activeStream?.quality ?: "Auto")
+                            Icon(Icons.Rounded.HighQuality, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(5.dp))
+                            Text(activeStream?.quality ?: "Auto", maxLines = 1, softWrap = false)
                         }
 
                         Button(
@@ -997,6 +1074,7 @@ fun PlayerScreen(
                                 showQualityMenu = false
                                 showSubStyleMenu = false
                             },
+                            contentPadding = compactPad,
                             colors = ButtonDefaults.colors(
                                 containerColor = CinemaColors.GlassSurface,
                                 contentColor = CinemaColors.TextPrimary,
@@ -1005,13 +1083,15 @@ fun PlayerScreen(
                             ),
                             shape = ButtonDefaults.shape(RoundedCornerShape(8.dp)),
                         ) {
-                            Icon(Icons.Rounded.ClosedCaption, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(activeSub?.language ?: "CC Off")
+                            Icon(Icons.Rounded.ClosedCaption, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(5.dp))
+                            val subShort = activeSub?.language?.substringBefore(" (")?.take(10) ?: "CC Off"
+                            Text(subShort, maxLines = 1, softWrap = false)
                         }
 
                         Button(
                             onClick = { tvUpscaleEnhanced = !tvUpscaleEnhanced },
+                            contentPadding = compactPad,
                             colors = ButtonDefaults.colors(
                                 containerColor = if (tvUpscaleEnhanced) CinemaColors.PrimeBlue else CinemaColors.GlassSurface,
                                 contentColor = Color.White,
@@ -1020,7 +1100,7 @@ fun PlayerScreen(
                             ),
                             shape = ButtonDefaults.shape(RoundedCornerShape(8.dp)),
                         ) {
-                            Text(if (tvUpscaleEnhanced) "TV Upscale: On" else "TV Upscale: Off")
+                            Text(if (tvUpscaleEnhanced) "Upscale: On" else "Upscale: Off", maxLines = 1, softWrap = false)
                         }
 
                         Button(
@@ -1036,6 +1116,7 @@ fun PlayerScreen(
                                     )
                                 }
                             },
+                            contentPadding = compactPad,
                             colors = ButtonDefaults.colors(
                                 containerColor = if (streamReported) Color(0xFF16A34A) else CinemaColors.GlassSurface,
                                 contentColor = Color.White,
@@ -1044,7 +1125,7 @@ fun PlayerScreen(
                             ),
                             shape = ButtonDefaults.shape(RoundedCornerShape(8.dp)),
                         ) {
-                            Text(if (streamReported) "✓ Reported" else "⚠ Report")
+                            Text(if (streamReported) "✓ Reported" else "Report", maxLines = 1, softWrap = false)
                         }
 
                         Button(
@@ -1053,6 +1134,7 @@ fun PlayerScreen(
                                 showSubtitleMenu = false
                                 showQualityMenu = false
                             },
+                            contentPadding = compactPad,
                             colors = ButtonDefaults.colors(
                                 containerColor = CinemaColors.GlassSurface,
                                 contentColor = CinemaColors.TextPrimary,
@@ -1061,9 +1143,9 @@ fun PlayerScreen(
                             ),
                             shape = ButtonDefaults.shape(RoundedCornerShape(8.dp)),
                         ) {
-                            Icon(Icons.Rounded.Palette, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("Sub Style")
+                            Icon(Icons.Rounded.Palette, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(5.dp))
+                            Text("Sub Style", maxLines = 1, softWrap = false)
                         }
                     }
                 }
@@ -1119,7 +1201,7 @@ fun PlayerScreen(
                         if (prevEp != null) {
                             IconButton(
                                 onClick = {
-                                    onPlayNextEpisode(prevEp.season, prevEp.episode)
+                                    playEpisodeWithAd(prevEp.season, prevEp.episode)
                                 },
                                 colors = IconButtonDefaults.colors(
                                     containerColor = CinemaColors.GlassSurface,
@@ -1193,7 +1275,7 @@ fun PlayerScreen(
                             Spacer(modifier = Modifier.width(16.dp))
                             IconButton(
                                 onClick = {
-                                    onPlayNextEpisode(nextEpBtn.season, nextEpBtn.episode)
+                                    playEpisodeWithAd(nextEpBtn.season, nextEpBtn.episode)
                                 },
                                 colors = IconButtonDefaults.colors(
                                     containerColor = CinemaColors.GlassSurface,
@@ -1211,24 +1293,31 @@ fun PlayerScreen(
         }
 
         if (seekPreviewActive) {
+            val previewFraction = if (durationMs > 0L) {
+                (seekPreviewTargetMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
+            } else {
+                0f
+            }
+            val horizBias = (previewFraction * 2f - 1f).coerceIn(-0.82f, 0.82f)
             Column(
                 modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .padding(bottom = 128.dp)
-                    .width(230.dp)
-                    .clip(RoundedCornerShape(14.dp))
+                    .align(BiasAlignment(horizBias, 1f))
+                    .padding(start = 44.dp, end = 44.dp, bottom = 118.dp)
+                    .width(224.dp)
+                    .clip(RoundedCornerShape(12.dp))
                     .background(CinemaColors.DeepSurface.copy(alpha = 0.94f))
-                    .border(1.5.dp, CinemaColors.ElectricCyan.copy(alpha = 0.7f), RoundedCornerShape(14.dp))
-                    .padding(10.dp),
+                    .border(1.5.dp, CinemaColors.ElectricCyan.copy(alpha = 0.7f), RoundedCornerShape(12.dp))
+                    .padding(8.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(5.dp),
             ) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(110.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(Color.Black),
+                        .height(106.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(Color(0xFF0A0D14)),
+                    contentAlignment = Alignment.Center,
                 ) {
                     val liveBmp = seekPreviewBitmap
                     if (liveBmp != null && !liveBmp.isRecycled) {
@@ -1238,12 +1327,11 @@ fun PlayerScreen(
                             contentScale = ContentScale.Crop,
                             modifier = Modifier.fillMaxSize(),
                         )
-                    } else if (posterUrl.isNotBlank()) {
-                        AsyncImage(
-                            model = posterUrl,
-                            contentDescription = null,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize(),
+                    } else {
+                        Text(
+                            text = "Loading scene…",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color.White.copy(alpha = 0.65f),
                         )
                     }
                     Box(
@@ -1265,15 +1353,10 @@ fun PlayerScreen(
                 }
                 Text(
                     text = "${formatMs(seekPreviewTargetMs)} / ${formatMs(durationMs)}",
-                    style = MaterialTheme.typography.titleMedium,
+                    style = MaterialTheme.typography.titleSmall,
                     color = CinemaColors.TextPrimary,
                     fontWeight = FontWeight.Bold,
                 )
-                val previewFraction = if (durationMs > 0L) {
-                    (seekPreviewTargetMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
-                } else {
-                    0f
-                }
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1430,7 +1513,7 @@ fun PlayerScreen(
                             Button(
                                 onClick = {
                                     showNextEpisodeOverlay = false
-                                    onPlayNextEpisode(nextEp.season, nextEp.episode)
+                                    playEpisodeWithAd(nextEp.season, nextEp.episode)
                                 },
                                 modifier = Modifier.focusRequester(nextEpPlayFocus),
                                 colors = ButtonDefaults.colors(

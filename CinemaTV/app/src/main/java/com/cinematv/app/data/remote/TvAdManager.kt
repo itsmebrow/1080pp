@@ -3,6 +3,7 @@ package com.cinematv.app.data.remote
 import android.app.Activity
 import android.os.Handler
 import android.os.Looper
+import android.util.Log
 import com.cinematv.app.data.model.AdConfigDto
 import com.google.android.gms.ads.AdError
 import com.google.android.gms.ads.AdRequest
@@ -15,163 +16,341 @@ import com.google.android.gms.ads.interstitial.InterstitialAdLoadCallback
 import com.google.android.ump.ConsentInformation
 import com.google.android.ump.ConsentRequestParameters
 import com.google.android.ump.UserMessagingPlatform
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.random.Random
 
 /**
- * Policy-safe AdMob + Backfill controller for CinemaTV:
- * - No ads during first 5s of app launch (cold-start grace)
- * - No banners/overlays inside player during active playback
- * - Interstitials strictly capped (>= 180s gap, <= 6 per session, 400ms settle debounce)
- * - UMP GDPR/CCPA consent before MobileAds initialization
- * - Automatic backfill to Monetag/Adsterra if AdMob is unavailable or limited
+ * Policy-safe Android TV AdMob & Ad Manager.
+ * - UMP consent gate before MobileAds.initialize()
+ * - PG max ad content rating
+ * - Single interstitial arbiter: live_preroll > player_exit (>=180s) > next_episode (every 2nd)
+ * - Cooldown stamped ON SHOW; cold-start session cap 10; 400ms debounce
+ * - Telemetry sent to /api/ads/events
  */
 object TvAdManager {
-    private val appLaunchedAtMs: Long = System.currentTimeMillis()
+    private const val TAG = "TvAdManager"
+    private const val TEST_INTERSTITIAL_ID = "ca-app-pub-3940256099942544/1033173712"
+
+    private val api by lazy { CinemaApiService.create() }
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
     private var cachedConfig: AdConfigDto? = null
+    private var lastFetchAtMs: Long = 0L
+    private val appStartMs: Long = System.currentTimeMillis()
+    private val mainHandler = Handler(Looper.getMainLooper())
+
+    private var lastInterstitialShownAtMs: Long = 0L
+    private var sessionInterstitialCount: Int = 0
+    private var exitEligibleForViewing: Boolean = true
+
     private var lastPrerollAtMs: Long = 0L
     private var lastPostrollAtMs: Long = 0L
     private var lastPauseAdAtMs: Long = 0L
-    private var lastInterstitialAtMs: Long = 0L
-    private var sessionInterstitialCount: Int = 0
-    private var mobileAdsInitialized: Boolean = false
-    private var cachedInterstitial: InterstitialAd? = null
-    private var isLoadingInterstitial: Boolean = false
-    private val mainHandler = Handler(Looper.getMainLooper())
 
-    suspend fun getConfig(api: CinemaApiService = CinemaApiService.create()): AdConfigDto {
-        cachedConfig?.let { return it }
-        val fetched = runCatching { api.getAdConfig() }.getOrElse { AdConfigDto() }
-        cachedConfig = fetched
-        return fetched
+    private var consentGranted: Boolean = false
+    private val adsInitialized = AtomicBoolean(false)
+    private var preloadedInterstitial: InterstitialAd? = null
+    private var isPreloadingInterstitial: Boolean = false
+    private var isPresentingInterstitial: Boolean = false
+
+    fun canRequestAdsNow(): Boolean = consentGranted && adsInitialized.get()
+
+    fun resetViewingSessionAdState() {
+        exitEligibleForViewing = true
+    }
+
+    suspend fun getConfig(): AdConfigDto {
+        val now = System.currentTimeMillis()
+        val cached = cachedConfig
+        if (cached != null && now - lastFetchAtMs < 60_000L) {
+            return cached
+        }
+        return withContext(Dispatchers.IO) {
+            runCatching { api.getAdConfig() }.getOrElse {
+                cached ?: AdConfigDto()
+            }.also {
+                cachedConfig = it
+                lastFetchAtMs = System.currentTimeMillis()
+            }
+        }
     }
 
     fun getCachedOrDefault(): AdConfigDto = cachedConfig ?: AdConfigDto()
 
-    fun isPastColdStartGrace(config: AdConfigDto = getCachedOrDefault()): Boolean {
-        val graceMs = config.admob.policy.coldStartGraceSeconds.coerceAtLeast(5) * 1000L
-        return (System.currentTimeMillis() - appLaunchedAtMs) >= graceMs
+    private fun logAdEvent(
+        event: String,
+        placement: String,
+        unitId: String = "",
+        dismissAfterMs: Long? = null,
+        watchedBeforeExitMs: Long? = null,
+    ) {
+        if (event == "ad_request" && Random.nextInt(10) != 0) return
+        scope.launch {
+            runCatching {
+                val payload = mutableMapOf<String, Any>(
+                    "platform" to "tv",
+                    "event" to event,
+                    "placement" to placement,
+                    "unit_id" to unitId,
+                )
+                dismissAfterMs?.let { payload["dismiss_after_ms"] = it }
+                watchedBeforeExitMs?.let { payload["watched_before_exit_ms"] = it }
+                api.logAdEvent(payload)
+            }
+        }
     }
 
     fun initWithConsent(activity: Activity) {
-        val cfg = getCachedOrDefault()
-        val params = ConsentRequestParameters.Builder().build()
-        val consentInfo: ConsentInformation = UserMessagingPlatform.getConsentInformation(activity)
-        consentInfo.requestConsentInfoUpdate(
-            activity,
-            params,
-            {
-                UserMessagingPlatform.loadAndShowConsentFormIfRequired(activity) { _ ->
-                    if (consentInfo.canRequestAds()) {
-                        initializeMobileAds(activity, cfg)
+        scope.launch {
+            val cfg = getConfig()
+            withContext(Dispatchers.Main) {
+                val params = ConsentRequestParameters.Builder()
+                    .setTagForUnderAgeOfConsent(false)
+                    .build()
+                val consentInfo = UserMessagingPlatform.getConsentInformation(activity)
+                consentInfo.requestConsentInfoUpdate(
+                    activity,
+                    params,
+                    {
+                        UserMessagingPlatform.loadAndShowConsentFormIfRequired(activity) {
+                            consentGranted = consentInfo.canRequestAds()
+                            if (consentGranted) {
+                                initializeMobileAds(activity, cfg)
+                            }
+                        }
+                    },
+                    {
+                        consentGranted = consentInfo.canRequestAds()
+                        if (consentGranted) {
+                            initializeMobileAds(activity, cfg)
+                        }
                     }
-                }
-            },
-            {
-                // If UMP fails (e.g. offline or non-EEA), initialize only if already permitted
-                if (consentInfo.canRequestAds()) {
-                    initializeMobileAds(activity, cfg)
-                }
+                )
             }
-        )
-        if (consentInfo.canRequestAds()) {
-            initializeMobileAds(activity, cfg)
+        }
+    }
+
+    fun showPrivacyOptionsForm(activity: Activity, onDismissed: () -> Unit = {}) {
+        mainHandler.post {
+            val consentInfo = UserMessagingPlatform.getConsentInformation(activity)
+            if (consentInfo.privacyOptionsRequirementStatus ==
+                ConsentInformation.PrivacyOptionsRequirementStatus.REQUIRED
+            ) {
+                UserMessagingPlatform.showPrivacyOptionsForm(activity) {
+                    consentGranted = consentInfo.canRequestAds()
+                    onDismissed()
+                }
+            } else {
+                onDismissed()
+            }
         }
     }
 
     private fun initializeMobileAds(activity: Activity, cfg: AdConfigDto) {
-        if (mobileAdsInitialized || !cfg.enabled || !cfg.admob.enabled) return
-        mobileAdsInitialized = true
-        if (cfg.admob.testDeviceIds.isNotEmpty()) {
-            val reqCfg = RequestConfiguration.Builder()
-                .setTestDeviceIds(cfg.admob.testDeviceIds)
-                .build()
-            MobileAds.setRequestConfiguration(reqCfg)
-        }
-        MobileAds.initialize(activity) {
-            preloadTransitionInterstitial(activity)
+        if (!cfg.admob.adsEnabled || !cfg.admob.enabled) return
+        if (!adsInitialized.compareAndSet(false, true)) return
+
+        val reqConfig = RequestConfiguration.Builder()
+            .setMaxAdContentRating(RequestConfiguration.MAX_AD_CONTENT_RATING_PG)
+            .apply {
+                if (cfg.admob.testDeviceIds.isNotEmpty()) {
+                    setTestDeviceIds(cfg.admob.testDeviceIds)
+                }
+            }
+            .build()
+        MobileAds.setRequestConfiguration(reqConfig)
+        MobileAds.initialize(activity.applicationContext) {
+            preloadInterstitial(activity, cfg)
         }
     }
 
-    fun preloadTransitionInterstitial(activity: Activity) {
-        val cfg = getCachedOrDefault()
-        if (!cfg.enabled || !cfg.admob.enabled || !mobileAdsInitialized) return
-        if (cachedInterstitial != null || isLoadingInterstitial) return
-        val unitId = cfg.admob.interstitialTransitionUnitId
-        if (unitId.isBlank()) return
-        isLoadingInterstitial = true
+    private fun resolveTvInterstitialUnitId(cfg: AdConfigDto): String {
+        if (cfg.admob.testMode) return TEST_INTERSTITIAL_ID
+        return cfg.admob.tvInterstitialUnitId
+            .ifBlank { cfg.admob.interstitialTransitionUnitId }
+            .ifBlank { TEST_INTERSTITIAL_ID }
+    }
+
+    fun preloadInterstitial(activity: Activity, cfg: AdConfigDto = getCachedOrDefault()) {
+        if (!canRequestAdsNow() || !cfg.admob.adsEnabled || !cfg.admob.interstitialsEnabled) return
+        if (preloadedInterstitial != null || isPreloadingInterstitial) return
+
+        val unitId = resolveTvInterstitialUnitId(cfg)
+        isPreloadingInterstitial = true
+        logAdEvent("ad_request", "tv_interstitial", unitId)
         InterstitialAd.load(
-            activity,
+            activity.applicationContext,
             unitId,
             AdRequest.Builder().build(),
             object : InterstitialAdLoadCallback() {
                 override fun onAdLoaded(ad: InterstitialAd) {
-                    cachedInterstitial = ad
-                    isLoadingInterstitial = false
+                    preloadedInterstitial = ad
+                    isPreloadingInterstitial = false
                 }
+
                 override fun onAdFailedToLoad(err: LoadAdError) {
-                    cachedInterstitial = null
-                    isLoadingInterstitial = false
+                    Log.w(TAG, "TV interstitial failed to load: ${err.message}")
+                    preloadedInterstitial = null
+                    isPreloadingInterstitial = false
+                    logAdEvent("ad_no_fill", "tv_interstitial", unitId)
                 }
             }
         )
     }
 
-    fun canShowTransitionInterstitial(config: AdConfigDto = getCachedOrDefault()): Boolean {
-        if (!config.enabled || !config.admob.enabled) return false
-        if (!isPastColdStartGrace(config)) return false
-        if (sessionInterstitialCount >= config.admob.policy.interstitialMaxPerSession.coerceAtMost(6)) return false
-        val minGapMs = config.admob.policy.interstitialMinGapSeconds.coerceAtLeast(60) * 1000L
-        return (System.currentTimeMillis() - lastInterstitialAtMs) >= minGapMs
-    }
-
     /**
-     * Fires only on true navigation transitions (episode_end, player_exit, series_switch)
-     * after a 300-500ms settle debounce so it never interrupts a tap in progress.
+     * Single interstitial arbiter for TV:
+     * Priority: live_preroll > player_exit (>=180s) > next_episode (every 2nd)
      */
-    fun showTransitionInterstitialDebounced(
+    fun requestInterstitial(
         activity: Activity,
-        isLoadingSpinnerVisible: Boolean,
-        onComplete: () -> Unit = {},
+        placement: String,
+        watchedSeconds: Int = 0,
+        episodeIndex: Int = 0,
+        isLoadingSpinnerVisible: Boolean = false,
+        isKidsMode: Boolean = false,
+        onComplete: (Boolean) -> Unit,
     ) {
         val cfg = getCachedOrDefault()
-        if (isLoadingSpinnerVisible || !canShowTransitionInterstitial(cfg)) {
-            onComplete()
+        val policy = cfg.admob.policy
+
+        if (!canRequestAdsNow() || !cfg.admob.adsEnabled || !cfg.admob.enabled || !cfg.admob.interstitialsEnabled) {
+            onComplete(false)
             return
         }
-        val ad = cachedInterstitial
+        if (isLoadingSpinnerVisible || isPresentingInterstitial) {
+            onComplete(false)
+            return
+        }
+        val graceMs = policy.coldStartGraceSeconds.coerceAtLeast(5) * 1000L
+        if (System.currentTimeMillis() - appStartMs < graceMs) {
+            onComplete(false)
+            return
+        }
+
+        when (placement) {
+            "live_preroll" -> Unit
+            "player_exit" -> {
+                val minWatched = policy.playerExitMinWatchedSeconds.coerceAtLeast(180)
+                if (!policy.playerExitEnabled || !exitEligibleForViewing || watchedSeconds < minWatched) {
+                    onComplete(false)
+                    return
+                }
+            }
+            "next_episode" -> {
+                if (isKidsMode && watchedSeconds > 0 && watchedSeconds < policy.kidsModeNoMidrollUnderSeconds) {
+                    onComplete(false)
+                    return
+                }
+                if (episodeIndex <= 0 || episodeIndex % 2 != 0) {
+                    onComplete(false)
+                    return
+                }
+            }
+            else -> {
+                onComplete(false)
+                return
+            }
+        }
+
+        val maxSession = policy.interstitialMaxPerSession.coerceAtLeast(1)
+        if (sessionInterstitialCount >= maxSession) {
+            onComplete(false)
+            return
+        }
+        val minGapMs = policy.interstitialMinGapSeconds.coerceAtLeast(60) * 1000L
+        if (System.currentTimeMillis() - lastInterstitialShownAtMs < minGapMs) {
+            onComplete(false)
+            return
+        }
+
+        val ad = preloadedInterstitial
         if (ad == null) {
-            preloadTransitionInterstitial(activity)
-            onComplete()
+            preloadInterstitial(activity, cfg)
+            onComplete(false)
             return
         }
-        val debounceMs = cfg.admob.policy.interstitialDebounceMs.coerceIn(300L, 600L)
+
+        val unitId = resolveTvInterstitialUnitId(cfg)
+        val debounceMs = policy.interstitialDebounceMs.coerceIn(300L, 500L)
         mainHandler.postDelayed({
-            if (activity.isFinishing || activity.isDestroyed) {
-                onComplete()
+            if (activity.isFinishing || activity.isDestroyed || isPresentingInterstitial) {
+                onComplete(false)
                 return@postDelayed
             }
-            ad.fullScreenContentCallback = object : FullScreenContentCallback() {
-                override fun onAdDismissedFullScreenContent() {
-                    cachedInterstitial = null
-                    preloadTransitionInterstitial(activity)
-                    onComplete()
+            val liveAd = preloadedInterstitial
+            if (liveAd == null) {
+                onComplete(false)
+                return@postDelayed
+            }
+            preloadedInterstitial = null
+            isPresentingInterstitial = true
+            val shownAt = System.currentTimeMillis()
+
+            // Stamp cooldown & session counter ON SHOW
+            lastInterstitialShownAtMs = shownAt
+            sessionInterstitialCount += 1
+            if (placement == "next_episode") {
+                exitEligibleForViewing = false
+            }
+
+            liveAd.fullScreenContentCallback = object : FullScreenContentCallback() {
+                override fun onAdShowedFullScreenContent() {
+                    logAdEvent(
+                        event = "ad_show",
+                        placement = placement,
+                        unitId = unitId,
+                        watchedBeforeExitMs = watchedSeconds * 1000L,
+                    )
+                    logAdEvent("ad_impression", placement, unitId)
                 }
+
+                override fun onAdDismissedFullScreenContent() {
+                    isPresentingInterstitial = false
+                    logAdEvent(
+                        event = "ad_dismiss",
+                        placement = placement,
+                        unitId = unitId,
+                        dismissAfterMs = System.currentTimeMillis() - shownAt,
+                        watchedBeforeExitMs = watchedSeconds * 1000L,
+                    )
+                    preloadInterstitial(activity, cfg)
+                    onComplete(true)
+                }
+
                 override fun onAdFailedToShowFullScreenContent(err: AdError) {
-                    cachedInterstitial = null
-                    onComplete()
+                    isPresentingInterstitial = false
+                    preloadInterstitial(activity, cfg)
+                    onComplete(false)
                 }
             }
-            lastInterstitialAtMs = System.currentTimeMillis()
-            sessionInterstitialCount++
-            ad.show(activity)
+            liveAd.show(activity)
         }, debounceMs)
     }
 
-    fun shouldShowPreroll(config: AdConfigDto, isLiveSport: Boolean = false): Boolean {
+    fun showTransitionInterstitialDebounced(
+        activity: Activity,
+        isLoadingSpinnerVisible: Boolean,
+        onComplete: () -> Unit,
+    ) {
+        requestInterstitial(
+            activity = activity,
+            placement = "live_preroll",
+            isLoadingSpinnerVisible = isLoadingSpinnerVisible,
+            onComplete = { onComplete() },
+        )
+    }
+
+    fun shouldShowPreroll(config: AdConfigDto): Boolean {
         if (!config.enabled || !config.videoPreroll.enabled) return false
-        if (!isPastColdStartGrace(config)) return false
-        if (isLiveSport && !config.admob.policy.liveSportsPrerollOnly) return false
-        val cooldownMs = (config.monetag.prerollCooldownSeconds.coerceAtLeast(60)) * 1000L
-        return (System.currentTimeMillis() - lastPrerollAtMs) >= cooldownMs
+        val now = System.currentTimeMillis()
+        val cooldownMs = config.videoPreroll.cooldownSeconds.coerceAtLeast(30) * 1000L
+        return now - lastPrerollAtMs >= cooldownMs
     }
 
     fun markPrerollShown() {
@@ -179,10 +358,9 @@ object TvAdManager {
     }
 
     fun shouldShowPostroll(config: AdConfigDto): Boolean {
-        if (!config.enabled || !config.monetag.exitInterstitialEnabled) return false
-        if (!isPastColdStartGrace(config)) return false
-        val cooldownMs = (config.monetag.exitCooldownSeconds.coerceAtLeast(60)) * 1000L
-        return (System.currentTimeMillis() - lastPostrollAtMs) >= cooldownMs
+        if (!config.enabled) return false
+        val now = System.currentTimeMillis()
+        return now - lastPostrollAtMs >= 240_000L
     }
 
     fun markPostrollShown() {
@@ -191,9 +369,8 @@ object TvAdManager {
 
     fun shouldShowPauseAd(config: AdConfigDto): Boolean {
         if (!config.enabled) return false
-        if (!config.admob.policy.playerAdsAllowed) return false
-        if (!isPastColdStartGrace(config)) return false
-        return (System.currentTimeMillis() - lastPauseAdAtMs) >= 60_000L
+        val now = System.currentTimeMillis()
+        return now - lastPauseAdAtMs >= 180_000L
     }
 
     fun markPauseAdShown() {

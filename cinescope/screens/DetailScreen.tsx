@@ -15,6 +15,8 @@ import { WatchProgressService, WatchProgressItem } from '../services/watchProgre
 import { downloadManager } from '../services/downloadService';
 import { DownloadFloatingBar } from '../components/downloads/DownloadFloatingBar';
 import { PlayerAdModal } from '../components/ads/PlayerAdModal';
+import { SafeAdBanner } from '../components/SafeAdBanner';
+import { hasActiveDownloadPass, showRewardedUnlock } from '../services/admobPolicy';
 
 const { width } = Dimensions.get('window');
 const BACKDROP_H = 340;
@@ -303,8 +305,22 @@ export default function DetailScreen() {
           subtitleLang: subLang,
         };
 
-        // 3-in-1 Ad Quota: If quota available, download IMMEDIATELY without showing any ad!
-        if (downloadManager.hasQuota()) {
+        // 6-hour AdMob Rewarded Download Pass OR 3-in-1 Ad Quota: download immediately!
+        const hasPass = await hasActiveDownloadPass();
+        if (hasPass) {
+          await downloadManager.startDownload(downloadParams);
+          Alert.alert(
+            'Download Started 📥',
+            `"${movieTitle}" is downloading (6-hour Ad-Free Download Pass active).`,
+            [
+              { text: 'OK' },
+              {
+                text: 'View Downloads',
+                onPress: () => navigation.navigate('Main', { screen: 'Downloads' }),
+              },
+            ]
+          );
+        } else if (downloadManager.hasQuota()) {
           await downloadManager.consumeQuota();
           await downloadManager.startDownload(downloadParams);
           const remaining = downloadManager.getQuota();
@@ -320,9 +336,25 @@ export default function DetailScreen() {
             ]
           );
         } else {
-          // No quota: Show sponsor ad to unlock 3 downloads
-          setPendingDownload(downloadParams);
-          setShowDownloadAd(true);
+          // Try AdMob Rewarded first (grants 6-hour download pass); fall back to sponsor modal on no-fill
+          const shown = await showRewardedUnlock(async () => {
+            await downloadManager.startDownload(downloadParams);
+            Alert.alert(
+              '6-Hour Download Pass Unlocked! 🎉',
+              `"${movieTitle}" is downloading now. Downloads are unlocked for 6 hours.`,
+              [
+                { text: 'OK' },
+                {
+                  text: 'View Downloads',
+                  onPress: () => navigation.navigate('Main', { screen: 'Downloads' }),
+                },
+              ]
+            );
+          });
+          if (!shown) {
+            setPendingDownload(downloadParams);
+            setShowDownloadAd(true);
+          }
         }
       } else {
         Alert.alert('Download', 'Direct MP4 stream not available for download right now.');
@@ -672,6 +704,9 @@ export default function DetailScreen() {
         onComplete={onDownloadAdComplete}
         onClose={() => setShowDownloadAd(false)}
       />
+
+      {/* Policy-safe Anchored Adaptive Banner (hidden when player active) */}
+      <SafeAdBanner placement="detail" isPlayerActive={false} />
 
       {/* NON-BLOCKING BACKGROUND DOWNLOAD FLOATING INDICATOR */}
       <DownloadFloatingBar bottomOffset={insets.bottom + 16} />

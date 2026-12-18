@@ -153,6 +153,9 @@ class CinemaRepository(
             shelf("cinema", "In Theaters", feed.cinema),
             shelf("hollywood", "Hollywood Blockbusters", feed.hollywood),
             shelf("series", "Top TV Series", feed.series),
+            shelf("pakistani_dramas", "Pakistani Dramas", feed.pakistaniDramas),
+            shelf("indian_dramas", "Indian Dramas", feed.indianDramas),
+            shelf("kdrama", "K-Dramas", feed.kdrama),
             shelf("bollywood", "Bollywood Cinema", feed.bollywood),
             shelf("south_indian", "South Indian Hits", feed.southIndian),
             shelf("action", "Action & Thrillers", feed.action),
@@ -183,6 +186,9 @@ class CinemaRepository(
         val feed = fetchFeed()
         return listOfNotNull(
             shelf("series", "Popular TV Series", feed.series),
+            shelf("pakistani_dramas", "Pakistani Dramas", feed.pakistaniDramas),
+            shelf("indian_dramas", "Indian Dramas", feed.indianDramas),
+            shelf("kdrama", "K-Dramas", feed.kdrama),
             shelf("asian_drama", "Asian & K-Dramas", feed.asianDrama),
             shelf("anime", "Anime Series", feed.anime),
         )

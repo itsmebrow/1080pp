@@ -52,6 +52,9 @@ interface CinemaApiService {
     @GET("api/ads/config")
     suspend fun getAdConfig(): AdConfigDto
 
+    @POST("api/ads/events")
+    suspend fun logAdEvent(@Body payload: Map<String, @JvmSuppressWildcards Any>): Map<String, Any>
+
     @GET("api/tv/version")
     suspend fun getTvVersion(): TvVersionDto
 

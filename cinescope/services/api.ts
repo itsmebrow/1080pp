@@ -23,6 +23,9 @@ export interface Feed {
   series?: MovieCard[];
   anime?: MovieCard[];
   asian_drama?: MovieCard[];
+  pakistani_dramas?: MovieCard[];
+  indian_dramas?: MovieCard[];
+  kdrama?: MovieCard[];
   top_rated?: MovieCard[];
   new_releases?: MovieCard[];
   action?: MovieCard[];
