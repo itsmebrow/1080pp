@@ -1,9 +1,9 @@
 {
-  "version": "1.5.19",
-  "version_code": 53,
+  "version": "1.6.0",
+  "version_code": 55,
   "download_url": "https://movieverse.click/download/app",
   "cdn_download_url": "https://movieverse.click/download/app",
-  "fallback_url": "https://github.com/nibbleplus1-a11y/MovieBox/releases/download/v1.5.19/MovieVerse.apk",
-  "changelog": "✨ v1.5.19: Fixed silent audio on Tier-2/Game of Thrones (MP4/AAC priority + unmute fix), restored all audio dubs, Post-Roll & Pause Smartlink ads.",
-  "force_update": false
+  "fallback_url": "https://github.com/nibbleplus1-a11y/MovieBox/releases/latest/download/MovieVerse.apk",
+  "changelog": "🚀 v1.6.0: Live Sports (Sportzfy-style match cards & custom player), Pakistani/Indian/K-Drama regional sections, User Request & Broken-Stream Report system, and AdMob integration.",
+  "force_update": true
 }

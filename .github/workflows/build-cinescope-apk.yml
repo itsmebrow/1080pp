@@ -54,7 +54,7 @@ jobs:
 
       - name: Ensure debug.keystore and release.keystore
         env:
-          RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 || secrets.SECERT }}
         run: |
           KEYSTORE="cinescope/android/app/debug.keystore"
           if [ ! -f "$KEYSTORE" ]; then
