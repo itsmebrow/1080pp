@@ -4288,6 +4288,7 @@ def _strip_nuvio_origin(url_str: str) -> Optional[str]:
 
 def _rewrite_sports_m3u8(text: str, base_upstream_url: str = "", ref: str = "", ua: str = "") -> str:
     text = re.sub(r"https?://(?:127\.0\.0\.1|localhost|172\.\d+\.\d+\.\d+|10\.\d+\.\d+\.\d+):7000/", "/api/sports/nuvio/", text)
+    text = text.replace("https://nuviosports.xyz/", "/api/sports/nuvio/")
     text = text.replace('"/api/hlschunk', '"/api/sports/nuvio/api/hlschunk')
     text = text.replace('"/api/fastmp4', '"/api/sports/nuvio/api/fastmp4')
     text = text.replace('"/api/mp4proxy', '"/api/sports/nuvio/api/mp4proxy')
@@ -4754,14 +4755,18 @@ async def resolve_live_sports_streams(channel_id: str, response: Response):
     if not raw_streams:
         return {"streams": [], "error": "No streams available"}
 
-    # Sort H264 / direct streams before HEVC so browsers play video+audio universally on S1
+    # Sort dedicated sport channels & H264 streams first so Cricket matches open on Cricket channels (not Darts)
     def _stream_sort_key(st: Dict[str, Any]) -> tuple:
         title_s = str(st.get("title") or st.get("name") or "").upper()
         url_s = str(st.get("url") or "").lower()
         is_hevc = 1 if ("HEVC" in title_s or "H265" in title_s or "265" in title_s) else 0
+        is_dedicated = 0 if any(k in title_s for k in (
+            "CRICKET", "WILLOW", "ASTRO", "FOX CRICKET", "STAR SPORTS", "TEN SPORTS",
+            "PTV", "A SPORTS", "SUPERSPORT CRICKET", "LALIGA", "PREMIER LEAGUE", "BEIN", "SKY SPORTS+"
+        )) else 1
         is_1080 = 0 if "1080" in title_s else (1 if "720" in title_s else 2)
         is_direct = 0 if url_s.startswith("https://stream.nuviosports.xyz") else 1
-        return (is_hevc, is_direct, is_1080)
+        return (is_hevc, is_dedicated, is_direct, is_1080)
 
     raw_streams = sorted([s for s in raw_streams if isinstance(s, dict) and s.get("url")], key=_stream_sort_key)
 
@@ -4794,31 +4799,37 @@ async def resolve_live_sports_streams(channel_id: str, response: Response):
         if len(deduped_streams) >= 6:
             break
 
-    async def _prewarm_and_classify(raw_u: str, ref: str, ua: str) -> str:
-        """Pre-warm manifest (retry 503 twice) and return 'direct' if safe HTTPS-only, else 'proxy'."""
-        if not raw_u.startswith("https://") or ref or ua:
-            return "proxy"
-        hdrs = {"User-Agent": "Mozilla/5.0"}
+    async def _prewarm_and_classify(raw_u: str, ref: str, ua: str) -> tuple:
+        """Pre-warm manifest (retry 503 twice) and return (healthy_bool, 'direct'|'proxy')."""
+        stripped_u = _strip_nuvio_origin(raw_u)
+        probe_u = f"{LIVE_SPORTS_URL}{stripped_u}" if stripped_u is not None else (
+            f"{LIVE_SPORTS_URL}{raw_u}" if raw_u.startswith("/") else raw_u
+        )
+        if not probe_u.startswith("http"):
+            return (True, "proxy")
+        hdrs = {"User-Agent": ua or "Mozilla/5.0"}
+        if ref:
+            hdrs["Referer"] = ref
         try:
-            async with httpx.AsyncClient(timeout=4.0, follow_redirects=True) as pw_client:
+            async with httpx.AsyncClient(timeout=4.5, follow_redirects=True) as pw_client:
                 for attempt in range(3):
-                    resp = await pw_client.get(raw_u, headers=hdrs)
+                    resp = await pw_client.get(probe_u, headers=hdrs)
                     if resp.status_code == 503 and attempt < 2:
                         await asyncio.sleep(0.8)
                         continue
                     if resp.status_code == 200:
                         body = resp.text
                         segs = [ln.strip() for ln in body.splitlines() if ln.strip() and not ln.startswith("#")]
-                        # If all segments are HTTPS and not stream.nuviosports.xyz (which 302s to http://IP), allow direct
-                        if segs and all(sg.startswith("https://") and "stream.nuviosports.xyz" not in sg for sg in segs[:4]):
-                            return "direct"
-                    break
+                        if not ref and not ua and segs and all(sg.startswith("https://") and "stream.nuviosports.xyz" not in sg for sg in segs[:4]):
+                            return (True, "direct")
+                        return (True, "proxy")
+                    return (False, "proxy")
         except Exception:
             pass
-        return "proxy"
+        return (False, "proxy")
 
-    # Pre-warm top 2 streams in parallel so the player never hits a cold 503
-    warm_modes = await asyncio.gather(*[
+    # Pre-warm all candidate streams in parallel so dead 503/403 feeds are demoted behind healthy 200 feeds
+    warm_results = await asyncio.gather(*[
         _prewarm_and_classify(
             str(st.get("url") or "").strip(),
             ((st.get("behaviorHints") or {}).get("proxyHeaders") or {}).get("request", {}).get("Referer", "")
@@ -4826,11 +4837,17 @@ async def resolve_live_sports_streams(channel_id: str, response: Response):
             ((st.get("behaviorHints") or {}).get("proxyHeaders") or {}).get("request", {}).get("User-Agent", "")
             or ((st.get("behaviorHints") or {}).get("proxyHeaders") or {}).get("request", {}).get("user-agent", ""),
         )
-        for st, _, _ in deduped_streams[:2]
+        for st, _, _ in deduped_streams
     ])
 
+    ordered_pairs = [
+        (idx, deduped_streams[idx], warm_results[idx])
+        for idx in range(len(deduped_streams))
+    ]
+    ordered_pairs.sort(key=lambda item: (0 if item[2][0] else 1, item[0]))
+
     out = []
-    for idx, (st, title, ch_lbl) in enumerate(deduped_streams):
+    for _, (st, title, ch_lbl), (is_healthy, route_mode) in ordered_pairs:
         raw_url = str(st.get("url") or "").strip()
         bh = st.get("behaviorHints") or {}
         req_hdrs = (bh.get("proxyHeaders") or {}).get("request") or {}
@@ -4841,7 +4858,7 @@ async def resolve_live_sports_streams(channel_id: str, response: Response):
             play_url = f"/api/sports/nuvio{stripped}"
         elif raw_url.startswith("/"):
             play_url = f"/api/sports/nuvio{raw_url}"
-        elif idx < len(warm_modes) and warm_modes[idx] == "direct":
+        elif route_mode == "direct":
             play_url = raw_url
         else:
             qs = urllib.parse.urlencode({"url": raw_url, "ref": ref, "ua": ua})
@@ -4857,6 +4874,7 @@ async def resolve_live_sports_streams(channel_id: str, response: Response):
             "source": f"S{s_num} · {ch_lbl}",
             "channel_name": ch_lbl,
             "is_primary_feed": s_num == 1,
+            "healthy": is_healthy,
             "url": play_url,
             "format": "MP4" if is_mp4 else "HLS",
             "quality": q_label,
@@ -4932,7 +4950,7 @@ async def resolve_live_sports_streams(channel_id: str, response: Response):
         if u0.startswith("http://") or u0.startswith("https://"):
             qs_b = urllib.parse.urlencode({"url": u0})
             backup_u = f"/api/sports/hls?{qs_b}"
-        elif "/api/sports/nuvio/api/manifest.m3u8?" in u0:
+        elif "/api/sports/nuvio/api/manifest.m3u8?" in u0 and "rck=" not in u0:
             q_parts = urllib.parse.parse_qs(u0.split("?", 1)[1])
             inner_u = (q_parts.get("url") or [""])[0]
             inner_ref = (q_parts.get("referer") or q_parts.get("ref") or [""])[0]
