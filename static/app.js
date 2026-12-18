@@ -1707,7 +1707,8 @@ function switchToNextLiveServer(reason = 'error') {
     }
 
     const reasonText = reason === 'timeout' ? 'timed out' : (reason === 'stall' ? 'stalled' : 'failed');
-    showToast(`${curItem?.name || 'Server'} ${reasonText} — auto-switching to ${next.name}…`, 'info');
+    const nextChannel = (next.stream_meta && next.stream_meta.channel_name) || next.name;
+    showToast(`${curItem?.name || 'Server'} ${reasonText} — switched to ${nextChannel}`, 'info');
     changePlayerServer(next.id);
     return true;
 }
@@ -1715,13 +1716,13 @@ function switchToNextLiveServer(reason = 'error') {
 function startStreamWatchdog(ms = 60000) {
     clearStreamWatchdog();
     const isLive = isLiveSportPlayback();
-    const waitMs = isLive ? Math.max(ms, 25000) : ms;
+    const waitMs = isLive ? Math.min(ms, 10000) : ms;
     _streamWatchdogTimer = setTimeout(() => {
         const video = getCinemaVideoElement();
         if (!video) return;
         if (isLive) {
             if (!video.paused && video.currentTime > 3 && video.readyState < 2) {
-                console.warn('[LiveSports Watchdog] Mid-play stall detected – auto-switching server');
+                console.warn('[LiveSports Watchdog] Mid-play stall detected after 10s – auto-switching server');
                 switchToNextLiveServer('stall');
             } else {
                 clearStreamWatchdog();
@@ -1738,7 +1739,7 @@ function startStreamWatchdog(ms = 60000) {
     }, waitMs);
 }
 
-// Startup watchdog: Only auto-failover if manifest/stream never even connects (readyState === 0) after 28s
+// Startup watchdog: Auto-failover if stream never connects (readyState === 0) after 12s
 function startStartupWatchdog() {
     clearStartupWatchdog();
     if (!isLiveSportPlayback() || (_testedServersList || []).length <= 1) return;
@@ -1747,10 +1748,10 @@ function startStartupWatchdog() {
         const video = getCinemaVideoElement();
         if (!video || (currentSelectedServer || 'direct') !== targetServer) return;
         if (video.readyState === 0 && !video.paused) {
-            console.warn('[LiveSports Startup] Stream never connected after 28s – auto-switching');
+            console.warn('[LiveSports Startup] Stream never connected after 12s – auto-switching');
             switchToNextLiveServer('timeout');
         }
-    }, 28000);
+    }, 12000);
 }
 
 function clearStartupWatchdog() {
@@ -1815,22 +1816,23 @@ function setCinemaVideoSource(src, stream, titleText) {
             hlsInstance = new Hls(isLiveStream ? {
                 enableWorker: true,
                 lowLatencyMode: false,
+                abrEwmaDefaultEstimate: 800000,
                 startFragPrefetch: true,
                 backBufferLength: 20,
-                maxBufferLength: 25,
-                maxMaxBufferLength: 45,
-                maxBufferSize: 80 * 1000 * 1000,
+                maxBufferLength: 35,
+                maxMaxBufferLength: 60,
+                maxBufferSize: 120 * 1000 * 1000,
                 maxBufferHole: 0.5,
                 nudgeOffset: 0.3,
                 nudgeMaxRetry: 6,
                 liveSyncDurationCount: 3,
                 liveMaxLatencyDurationCount: 8,
-                manifestLoadingTimeOut: 25000,
-                manifestLoadingMaxRetry: 6,
-                manifestLoadingRetryDelay: 2000,
-                levelLoadingTimeOut: 25000,
-                fragLoadingTimeOut: 45000,
-                fragLoadingMaxRetry: 4,
+                manifestLoadingTimeOut: 20000,
+                manifestLoadingMaxRetry: 3,
+                manifestLoadingRetryDelay: 1200,
+                levelLoadingTimeOut: 20000,
+                fragLoadingTimeOut: 20000,
+                fragLoadingMaxRetry: 2,
             } : {
                 enableWorker: true,
                 lowLatencyMode: false,
@@ -6188,7 +6190,7 @@ function renderLiveSportsGrid() {
     }
     grid.innerHTML = list.map(ch => {
         const isLive = ch.status === 'live';
-        const timeLabel = isLive ? `LIVE${ch.match_time ? ' · ' + ch.match_time : ''}` : (ch.match_time || ch.group || '24/7');
+        const timeLabel = ch.match_time || (isLive ? 'LIVE' : (ch.group || '24/7'));
         const t1 = ch.team1 || ch.name;
         const t2 = ch.team2 || '';
         const l1 = ch.logo1 || '';

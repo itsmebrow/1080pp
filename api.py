@@ -4396,7 +4396,32 @@ def _rewrite_nuvio_poster(raw_poster: Optional[str]) -> str:
     return p
 
 
-def _extract_match_meta(raw_poster: Optional[str], name: str, genres: List[str], is_live: bool, is_upcoming: bool) -> Dict[str, Any]:
+_SPORTS_BLOCKLIST_RE = re.compile(
+    r"\b(draw|show|highlights|preview|press\s+conference|replay|morning\s+football|breakdown|analysis)\b",
+    re.IGNORECASE,
+)
+
+
+def _parse_iso_ts(val: Optional[str]) -> Optional[float]:
+    if not val:
+        return None
+    try:
+        s = str(val).strip()
+        if s.endswith("Z"):
+            s = s[:-1] + "+00:00"
+        return datetime.fromisoformat(s).timestamp()
+    except Exception:
+        return None
+
+
+def _extract_match_meta(
+    raw_poster: Optional[str],
+    name: str,
+    genres: List[str],
+    is_live: bool,
+    is_upcoming: bool,
+    released: Optional[str] = None,
+) -> Dict[str, Any]:
     clean_name = re.sub(r"^[🔴⏱️📺\s]*(LIVE|UPCOMING)\s*:\s*", "", name, flags=re.IGNORECASE).strip()
     team1, team2, logo1, logo2, league, league_logo, match_time, channel_name = "", "", "", "", "", "", "", ""
     p = str(raw_poster or "").strip()
@@ -4415,6 +4440,31 @@ def _extract_match_meta(raw_poster: Optional[str], name: str, genres: List[str],
         if len(parts) == 2:
             team1, team2 = parts[0].strip(), parts[1].strip()
     sport = str(genres[0]).strip() if genres else ("24/7 TV" if not (is_live or is_upcoming) else "Sports")
+
+    kickoff_ts = _parse_iso_ts(released)
+    now_ts = time.time()
+    derived_status = "live" if is_live else ("upcoming" if is_upcoming else "channel")
+    derived_time = match_time
+
+    if (is_live or is_upcoming) and kickoff_ts is not None:
+        delta_min = (now_ts - kickoff_ts) / 60.0
+        if -20.0 <= delta_min <= 150.0:
+            derived_status = "live"
+            if delta_min < 0:
+                derived_time = f"Starts in {int(abs(delta_min))}m"
+            else:
+                derived_time = f"LIVE · {int(delta_min)}m"
+        elif delta_min < -20.0:
+            derived_status = "upcoming"
+            mins_until = int(abs(delta_min))
+            if mins_until < 60:
+                derived_time = f"Starts in {mins_until}m"
+            elif mins_until < 1440:
+                derived_time = f"Starts in {mins_until // 60}h {mins_until % 60}m"
+        else:
+            derived_status = "ended"
+            derived_time = "Ended"
+
     return {
         "clean_name": clean_name,
         "sport": sport,
@@ -4424,9 +4474,12 @@ def _extract_match_meta(raw_poster: Optional[str], name: str, genres: List[str],
         "logo2": logo2,
         "league": league or sport,
         "league_logo": league_logo,
-        "match_time": match_time,
+        "match_time": derived_time,
         "channel_name": channel_name,
-        "status": "live" if is_live else ("upcoming" if is_upcoming else "channel"),
+        "status": derived_status,
+        "kickoff_ts": kickoff_ts,
+        "has_both_crests": bool(team1 and team2 and logo1 and logo2),
+        "is_blocked_title": bool(_SPORTS_BLOCKLIST_RE.search(f"{clean_name} {league}")),
     }
 
 
@@ -4492,9 +4545,15 @@ async def get_live_sports_channels(response: Response):
             genres = m.get("genres") or []
             raw_poster = m.get("poster") or m.get("background") or m.get("logo")
             poster_url = _rewrite_nuvio_poster(raw_poster)
-            meta = _extract_match_meta(raw_poster, name, genres, is_live, is_upcoming)
+            meta = _extract_match_meta(raw_poster, name, genres, is_live, is_upcoming, m.get("released"))
+            if is_live or is_upcoming:
+                # Strict match filter: require two teams + both crests, block non-match shows, drop ended
+                if not meta["has_both_crests"] or meta["is_blocked_title"] or meta["status"] == "ended":
+                    continue
+            eff_live = meta["status"] == "live"
+            eff_upcoming = meta["status"] == "upcoming"
             sport_genre = meta["sport"]
-            group = sport_genre if (is_live or is_upcoming) else default_group
+            group = sport_genre if (eff_live or eff_upcoming) else default_group
             if group not in categories_set:
                 categories_set.append(group)
             desc = str(m.get("releaseInfo") or m.get("description") or meta["league"]).strip()
@@ -4512,12 +4571,13 @@ async def get_live_sports_channels(response: Response):
                 "league": meta["league"],
                 "league_logo": meta["league_logo"],
                 "match_time": meta["match_time"],
+                "kickoff_ts": meta["kickoff_ts"] or 0,
                 "channel_name": meta["channel_name"],
                 "match": desc[:90],
                 "logo": poster_url,
                 "poster": poster_url,
-                "is_live_event": is_live,
-                "is_upcoming": is_upcoming,
+                "is_live_event": eff_live,
+                "is_upcoming": eff_upcoming,
                 "stream_url": f"/api/sports/resolve/{urllib.parse.quote(mid, safe='')}",
                 "servers": [{"id": "direct", "name": "S1 · Auto Best HD", "stream_url": f"/api/sports/resolve/{urllib.parse.quote(mid, safe='')}"}],
             })
@@ -4526,13 +4586,17 @@ async def get_live_sports_channels(response: Response):
     _add_metas(up_metas, False, True, "Upcoming Matches")
     _add_metas(net_metas, False, False, "24/7 Sports TV")
 
-    # Sort major sports (Football, Cricket, Motorsport, Basketball, MMA, Tennis) first in Live
+    # Sort Live matches by kickoff proximity (freshest fixture first), then major sport priority
+    now_ts = time.time()
     priority_sports = {"FOOTBALL": 0, "CRICKET": 1, "MOTORSPORT": 2, "BASKETBALL": 3, "MMA": 4, "TENNIS": 5}
     live_list = [c for c in channels if c.get("is_live_event")]
-    live_list.sort(key=lambda c: (priority_sports.get(str(c.get("sport", "")).upper(), 9), 0 if "dlv" in c["id"] or "sktech" in c["id"] else 1))
+    live_list.sort(key=lambda c: (
+        abs(now_ts - (c.get("kickoff_ts") or 0)) if c.get("kickoff_ts") else 999999,
+        priority_sports.get(str(c.get("sport", "")).upper(), 9),
+    ))
     non_live = [c for c in channels if not c.get("is_live_event")]
 
-    # Enrich 24/7 Sports TV with curated direct HTTPS channels from iptv-org sports.m3u
+    # Enrich 24/7 Sports TV ONLY (never Live) with curated direct HTTPS channels from iptv-org sports.m3u
     iptv_channels = await _get_iptv_org_sports_channels()
     for ic in iptv_channels:
         if ic["id"] not in seen_ids:
@@ -4550,7 +4614,7 @@ async def get_live_sports_channels(response: Response):
         "categories": categories_set,
         "channels": channels,
     }
-    app_cache.set("sports:nuvio_catalog_v2", res, ttl=120)
+    app_cache.set("sports:nuvio_catalog_v2", res, ttl=60)
     return res
 
 
@@ -4698,13 +4762,73 @@ async def resolve_live_sports_streams(channel_id: str, response: Response):
 
     raw_streams = sorted([s for s in raw_streams if isinstance(s, dict) and s.get("url")], key=_stream_sort_key)
 
-    out = []
+    def _extract_channel_label(raw_title: str, idx: int) -> str:
+        # e.g. "⚡ Direct Stream | ⚽ Kaizu | 📺 SKY SPORTS CRICKET UK · Feed 1 🇬🇧" -> "SKY SPORTS CRICKET UK"
+        parts = [p.strip() for p in raw_title.split("|") if p.strip()]
+        for p in parts:
+            if "📺" in p and "Quality:" not in p:
+                lbl = re.sub(r"[📺⚽🏏🏎️🏀🥊🎾◉🇬🇧🇺🇸🇪🇸🇩🇰🇸🇪🇳🇱🇫🇷🇵🇹]+", "", p).strip()
+                lbl = re.split(r"\s*·\s*Feed\s*\d*", lbl, flags=re.IGNORECASE)[0].strip()
+                if lbl:
+                    return lbl[:30]
+        return f"Feed {idx}"
+
+    def _channel_dedup_key(label: str) -> str:
+        s = re.sub(r"\b(hd|uhd|fhd|sd|vip|uk|us|es|se|dk|nl|fr|pt|hevc|h264|live|tv|feed\s*\d*)\b", " ", label.lower())
+        return re.sub(r"[^a-z0-9]+", "", s)
+
+    # Deduplicate repeated broadcast channels while keeping up to 6 distinct feeds
+    deduped_streams = []
+    seen_ch_keys = set()
     for st in raw_streams:
-        if not isinstance(st, dict):
+        raw_t = str(st.get("title") or st.get("name") or "").replace("\n", " | ").strip()
+        ch_lbl = _extract_channel_label(raw_t, len(deduped_streams) + 1)
+        dkey = _channel_dedup_key(ch_lbl) or raw_t[:24].lower()
+        if dkey in seen_ch_keys:
             continue
+        seen_ch_keys.add(dkey)
+        deduped_streams.append((st, raw_t, ch_lbl))
+        if len(deduped_streams) >= 6:
+            break
+
+    async def _prewarm_and_classify(raw_u: str, ref: str, ua: str) -> str:
+        """Pre-warm manifest (retry 503 twice) and return 'direct' if safe HTTPS-only, else 'proxy'."""
+        if not raw_u.startswith("https://") or ref or ua:
+            return "proxy"
+        hdrs = {"User-Agent": "Mozilla/5.0"}
+        try:
+            async with httpx.AsyncClient(timeout=4.0, follow_redirects=True) as pw_client:
+                for attempt in range(3):
+                    resp = await pw_client.get(raw_u, headers=hdrs)
+                    if resp.status_code == 503 and attempt < 2:
+                        await asyncio.sleep(0.8)
+                        continue
+                    if resp.status_code == 200:
+                        body = resp.text
+                        segs = [ln.strip() for ln in body.splitlines() if ln.strip() and not ln.startswith("#")]
+                        # If all segments are HTTPS and not stream.nuviosports.xyz (which 302s to http://IP), allow direct
+                        if segs and all(sg.startswith("https://") and "stream.nuviosports.xyz" not in sg for sg in segs[:4]):
+                            return "direct"
+                    break
+        except Exception:
+            pass
+        return "proxy"
+
+    # Pre-warm top 2 streams in parallel so the player never hits a cold 503
+    warm_modes = await asyncio.gather(*[
+        _prewarm_and_classify(
+            str(st.get("url") or "").strip(),
+            ((st.get("behaviorHints") or {}).get("proxyHeaders") or {}).get("request", {}).get("Referer", "")
+            or ((st.get("behaviorHints") or {}).get("proxyHeaders") or {}).get("request", {}).get("referer", ""),
+            ((st.get("behaviorHints") or {}).get("proxyHeaders") or {}).get("request", {}).get("User-Agent", "")
+            or ((st.get("behaviorHints") or {}).get("proxyHeaders") or {}).get("request", {}).get("user-agent", ""),
+        )
+        for st, _, _ in deduped_streams[:2]
+    ])
+
+    out = []
+    for idx, (st, title, ch_lbl) in enumerate(deduped_streams):
         raw_url = str(st.get("url") or "").strip()
-        if not raw_url:
-            continue
         bh = st.get("behaviorHints") or {}
         req_hdrs = (bh.get("proxyHeaders") or {}).get("request") or {}
         ref = req_hdrs.get("Referer") or req_hdrs.get("referer") or ""
@@ -4714,30 +4838,28 @@ async def resolve_live_sports_streams(channel_id: str, response: Response):
             play_url = f"/api/sports/nuvio{stripped}"
         elif raw_url.startswith("/"):
             play_url = f"/api/sports/nuvio{raw_url}"
-        elif raw_url.startswith("https://stream.nuviosports.xyz/") and not ref and not ua:
-            # Route manifest through /api/sports/hls so any http://IP/hls/*.ts segments are
-            # rewritten to HTTPS (preventing browser Mixed Content blocks), while https:// segments stay direct.
-            qs = urllib.parse.urlencode({"url": raw_url})
-            play_url = f"/api/sports/hls?{qs}"
+        elif idx < len(warm_modes) and warm_modes[idx] == "direct":
+            play_url = raw_url
         else:
             qs = urllib.parse.urlencode({"url": raw_url, "ref": ref, "ua": ua})
             play_url = f"/api/sports/hls?{qs}"
 
         s_num = len(out) + 1
-        title = str(st.get("title") or st.get("name") or f"Server {s_num}").replace("\n", " · ").strip()
         is_mp4 = ".mp4" in raw_url.lower() or "fastmp4" in raw_url.lower() or "mp4proxy" in raw_url.lower()
+        q_label = "1080p Live" if "1080" in title else ("720p Live" if "720" in title else "HD Live")
+        q_val = 1080 if "1080" in title else (720 if "720" in title else 1080)
         out.append({
             "id": "direct" if s_num == 1 else f"direct_{s_num}",
-            "name": f"S{s_num} · {title[:36]}",
-            "source": f"S{s_num} · {title[:36]}",
+            "name": f"S{s_num} · {ch_lbl}",
+            "source": f"S{s_num} · {ch_lbl}",
+            "channel_name": ch_lbl,
+            "is_primary_feed": s_num == 1,
             "url": play_url,
             "format": "MP4" if is_mp4 else "HLS",
-            "quality": "1080p Live" if "1080" in title else ("720p Live" if "720" in title else "HD Live"),
-            "quality_value": 1080 if "1080" in title else (720 if "720" in title else 1080),
+            "quality": q_label,
+            "quality_value": q_val,
             "isLive": True,
         })
-        if len(out) >= 6:
-            break
 
     # If upstream returned only 1 HLS master playlist, extract quality-locked server options
     # (e.g. Fast Low-Data 360p / Smooth HD) so users can switch away from buffering 1080p immediately.
