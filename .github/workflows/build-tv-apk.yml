@@ -7,6 +7,12 @@ on:
       - 'CinemaTV/**'
       - '.github/workflows/build-tv-apk.yml'
   workflow_dispatch:
+    inputs:
+      deploy_ota:
+        description: 'Publish GitHub Release and upload TV APK to VPS (only after APK is verified!)'
+        required: false
+        default: 'false'
+        type: boolean
 
 jobs:
   build-tv-apk:
@@ -50,6 +56,7 @@ jobs:
           test -n "$APK_FILE" && test -f "$APK_FILE"
 
       - name: Publish GitHub Release (CinemaTV)
+        if: github.event_name == 'workflow_dispatch' && inputs.deploy_ota == true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -63,6 +70,7 @@ jobs:
             --notes "Standalone Jetpack Compose for TV APK (com.cinematv.app) with custom icon"
 
       - name: Deploy TV APK to Oracle Cloud Server
+        if: github.event_name == 'workflow_dispatch' && inputs.deploy_ota == true
         env:
           DEPLOY_SECRET: ${{ secrets.DEPLOY_SECRET }}
           SERVER_URL: ${{ secrets.SERVER_URL }}

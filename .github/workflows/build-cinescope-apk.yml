@@ -6,8 +6,13 @@ on:
     paths:
       - 'cinescope/**'
       - '.github/workflows/build-cinescope-apk.yml'
-      - 'api.py'
   workflow_dispatch:
+    inputs:
+      deploy_ota:
+        description: 'Publish GitHub Release, upload APK to VPS, and push app_version.json OTA (only after APK is verified!)'
+        required: false
+        default: 'false'
+        type: boolean
 
 jobs:
   build-apk:
@@ -102,6 +107,7 @@ jobs:
           fi
 
       - name: Publish High-Speed GitHub Release
+        if: github.event_name == 'workflow_dispatch' && inputs.deploy_ota == true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -121,6 +127,7 @@ jobs:
             --latest
 
       - name: Deploy APK to Oracle Cloud Server
+        if: github.event_name == 'workflow_dispatch' && inputs.deploy_ota == true
         env:
           DEPLOY_SECRET: ${{ secrets.DEPLOY_SECRET }}
           SERVER_URL: ${{ secrets.SERVER_URL }}
