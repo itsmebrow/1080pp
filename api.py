@@ -4286,7 +4286,7 @@ def _strip_nuvio_origin(url_str: str) -> Optional[str]:
     return None
 
 
-def _rewrite_sports_m3u8(text: str, base_upstream_url: str = "", ref: str = "", ua: str = "") -> str:
+def _rewrite_sports_m3u8(text: str, base_upstream_url: str = "", ref: str = "", ua: str = "", origin: str = "") -> str:
     text = re.sub(r"https?://(?:127\.0\.0\.1|localhost|172\.\d+\.\d+\.\d+|10\.\d+\.\d+\.\d+):7000/", "/api/sports/nuvio/", text)
     text = text.replace("https://nuviosports.xyz/", "/api/sports/nuvio/")
     text = text.replace('"/api/hlschunk', '"/api/sports/nuvio/api/hlschunk')
@@ -4295,8 +4295,8 @@ def _rewrite_sports_m3u8(text: str, base_upstream_url: str = "", ref: str = "", 
     text = text.replace('"/proxy/', '"/api/sports/proxy/')
     text = text.replace("'/proxy/", "'/api/sports/proxy/")
     extra_qs = ""
-    if ref or ua:
-        extra_qs = "&" + urllib.parse.urlencode({"ref": ref, "ua": ua})
+    if ref or ua or origin:
+        extra_qs = "&" + urllib.parse.urlencode({"ref": ref, "ua": ua, "origin": origin})
     lines = []
     for line in text.splitlines():
         s = line.strip()
@@ -4356,11 +4356,13 @@ async def _proxy_sports_upstream(request: Request, target_url: str, extra_header
             await upstream.aclose()
         q_ref = request.query_params.get("referer") or request.query_params.get("ref") or ""
         q_ua = request.query_params.get("ua") or request.query_params.get("user-agent") or ""
+        q_origin = request.query_params.get("origin") or ""
         rewritten = _rewrite_sports_m3u8(
             body_bytes.decode("utf-8", errors="replace"),
             base_upstream_url=str(upstream.url) if rewrite_external else "",
             ref=(extra_headers or {}).get("Referer", "") or q_ref,
             ua=(extra_headers or {}).get("User-Agent", "") or q_ua,
+            origin=(extra_headers or {}).get("Origin", "") or q_origin,
         )
         return Response(
             content=rewritten,
@@ -4853,15 +4855,24 @@ async def resolve_live_sports_streams(channel_id: str, response: Response):
         req_hdrs = (bh.get("proxyHeaders") or {}).get("request") or {}
         ref = req_hdrs.get("Referer") or req_hdrs.get("referer") or ""
         ua = req_hdrs.get("User-Agent") or req_hdrs.get("user-agent") or ""
+        origin_h = req_hdrs.get("Origin") or req_hdrs.get("origin") or ""
         stripped = _strip_nuvio_origin(raw_url)
         if stripped is not None:
             play_url = f"/api/sports/nuvio{stripped}"
+            if ua and "ua=" not in play_url:
+                play_url += ("&" if "?" in play_url else "?") + urllib.parse.urlencode({"ua": ua})
+            if origin_h and "origin=" not in play_url:
+                play_url += ("&" if "?" in play_url else "?") + urllib.parse.urlencode({"origin": origin_h})
         elif raw_url.startswith("/"):
             play_url = f"/api/sports/nuvio{raw_url}"
+            if ua and "ua=" not in play_url:
+                play_url += ("&" if "?" in play_url else "?") + urllib.parse.urlencode({"ua": ua})
+            if origin_h and "origin=" not in play_url:
+                play_url += ("&" if "?" in play_url else "?") + urllib.parse.urlencode({"origin": origin_h})
         elif route_mode == "direct":
             play_url = raw_url
         else:
-            qs = urllib.parse.urlencode({"url": raw_url, "ref": ref, "ua": ua})
+            qs = urllib.parse.urlencode({"url": raw_url, "ref": ref, "ua": ua, "origin": origin_h})
             play_url = f"/api/sports/hls?{qs}"
 
         s_num = len(out) + 1
@@ -4991,7 +5002,7 @@ def _is_safe_public_sports_url(url: str) -> bool:
 
 
 @app.get("/api/sports/hls")
-async def proxy_live_sports_hls(request: Request, url: str = Query(...), ref: str = "", ua: str = ""):
+async def proxy_live_sports_hls(request: Request, url: str = Query(...), ref: str = "", ua: str = "", origin: str = ""):
     stripped = _strip_nuvio_origin(url)
     if stripped is not None:
         target = f"{LIVE_SPORTS_URL}{stripped}"
@@ -5003,6 +5014,8 @@ async def proxy_live_sports_hls(request: Request, url: str = Query(...), ref: st
         hdrs["Referer"] = ref
     if ua:
         hdrs["User-Agent"] = ua
+    if origin:
+        hdrs["Origin"] = origin
     return await _proxy_sports_upstream(request, url, extra_headers=hdrs, rewrite_external=True)
 
 
