@@ -1886,8 +1886,12 @@ function setCinemaVideoSource(src, stream, titleText) {
             hlsInstance.on(Hls.Events.ERROR, (event, data) => {
                 if (data.fatal) {
                     _hlsFatalRetries += 1;
-                    if (isLiveSportPlayback() && (_testedServersList || []).length > 1 && _hlsFatalRetries >= 2) {
-                        if (switchToNextLiveServer('error')) return;
+                    if (isLiveSportPlayback() && _hlsFatalRetries >= 2) {
+                        if ((_testedServersList || []).length > 1 && switchToNextLiveServer('error')) return;
+                        if ((_testedServersList || []).length <= 1) {
+                            hideBuffering();
+                            showToast('This live stream is currently offline or blocked on web. Try another match!', 'warning');
+                        }
                     }
                     switch (data.type) {
                         case Hls.ErrorTypes.NETWORK_ERROR:
@@ -6260,9 +6264,9 @@ async function playLiveSportChannel(channelId, channelName, streamUrl) {
         }
     }
 
-    if (!resolved.length) {
+    if (!resolved.length || resolved.every(s => s.healthy === false)) {
         hideBuffering();
-        showToast('No live stream available for this match right now. Try another match!', 'warning');
+        showToast('This match stream is currently offline/blocked on web. Try another match!', 'warning');
         if (errEl) errEl.style.display = 'flex';
         return;
     }

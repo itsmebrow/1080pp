@@ -4902,6 +4902,8 @@ async def resolve_live_sports_streams(channel_id: str, response: Response):
             "is_primary_feed": s_num == 1,
             "healthy": is_healthy,
             "url": play_url,
+            "direct_url": raw_url if raw_url.startswith("http") else "",
+            "headers": {k: v for k, v in (("Referer", ref), ("User-Agent", ua), ("Origin", origin_h)) if v},
             "format": "MP4" if is_mp4 else "HLS",
             "quality": q_label,
             "quality_value": q_val,
