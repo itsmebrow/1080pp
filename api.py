@@ -4801,7 +4801,7 @@ async def resolve_live_sports_streams(channel_id: str, response: Response):
         if len(deduped_streams) >= 6:
             break
 
-    async def _prewarm_and_classify(raw_u: str, ref: str, ua: str) -> tuple:
+    async def _prewarm_and_classify(raw_u: str, ref: str, ua: str, origin_h: str = "") -> tuple:
         """Pre-warm manifest (retry 503 twice) and return (healthy_bool, 'direct'|'proxy')."""
         stripped_u = _strip_nuvio_origin(raw_u)
         probe_u = f"{LIVE_SPORTS_URL}{stripped_u}" if stripped_u is not None else (
@@ -4824,6 +4824,19 @@ async def resolve_live_sports_streams(channel_id: str, response: Response):
                         segs = [ln.strip() for ln in body.splitlines() if ln.strip() and not ln.startswith("#")]
                         if not ref and not ua and segs and all(sg.startswith("https://") and "stream.nuviosports.xyz" not in sg for sg in segs[:4]):
                             return (True, "direct")
+                        # Verify at least the latest segment is reachable from VPS (catches datacenter-IP-blocked hosts like 193.47.62.55)
+                        if segs and segs[-1].startswith("http://"):
+                            seg_hdrs = {"User-Agent": ua or "Mozilla/5.0"}
+                            if ref:
+                                seg_hdrs["Referer"] = ref
+                            if origin_h:
+                                seg_hdrs["Origin"] = origin_h
+                            try:
+                                seg_r = await pw_client.get(segs[-1], headers=seg_hdrs, timeout=3.0)
+                                if seg_r.status_code >= 400:
+                                    return (False, "proxy")
+                            except Exception:
+                                return (False, "proxy")
                         return (True, "proxy")
                     return (False, "proxy")
         except Exception:
@@ -4838,6 +4851,8 @@ async def resolve_live_sports_streams(channel_id: str, response: Response):
             or ((st.get("behaviorHints") or {}).get("proxyHeaders") or {}).get("request", {}).get("referer", ""),
             ((st.get("behaviorHints") or {}).get("proxyHeaders") or {}).get("request", {}).get("User-Agent", "")
             or ((st.get("behaviorHints") or {}).get("proxyHeaders") or {}).get("request", {}).get("user-agent", ""),
+            ((st.get("behaviorHints") or {}).get("proxyHeaders") or {}).get("request", {}).get("Origin", "")
+            or ((st.get("behaviorHints") or {}).get("proxyHeaders") or {}).get("request", {}).get("origin", ""),
         )
         for st, _, _ in deduped_streams
     ])
