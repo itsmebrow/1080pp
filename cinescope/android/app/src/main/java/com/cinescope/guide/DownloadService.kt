@@ -630,7 +630,8 @@ class DownloadService : Service() {
 
     private fun sanitizeFilename(name: String): String {
         var clean = name.replace(Regex("[^a-zA-Z0-9._\\-]"), "_").take(195)
-        if (!clean.lowercase().endsWith(".mp4")) {
+        val lower = clean.lowercase()
+        if (!lower.endsWith(".mp4") && !lower.endsWith(".apk")) {
             clean += ".mp4"
         }
         return clean
