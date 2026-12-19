@@ -3,6 +3,6 @@
   "version_code": 19,
   "download_url": "https://movieverse.click/download/tv",
   "fallback_url": "https://github.com/nibbleplus1-a11y/MovieBox/releases/download/tv-latest/MovieVerse-TV.apk",
-  "changelog": "🚀 v1.4.0: Real Media3 GPU TV Upscaler, Live Sports custom player, Seek Frame Preview, 18+ Rating Overlay, Previous/Next Episode controls, User Requests, and AdMob integration.",
+  "changelog": "📺 CinemaTV v1.4.0 — Major Big-Screen Upgrade!\n• ✨ Zero-Buffer TV Upscaler — Sharper, richer picture quality powered by our new single-pass GPU enhancer\n• ⚽ Live Sports on TV — Watch live matches with fast server switching built for your TV remote\n• 🎭 Pakistani, Indian & K-Dramas — Browse full regional drama shelves right from Home & Series\n• 🎬 Live Scene Seek Preview — See the exact video frame while fast-forwarding or rewinding\n• ⏭️ Instant Next/Prev Episode & Cleaner Player Bar for effortless remote navigation!",
   "force_update": true
 }

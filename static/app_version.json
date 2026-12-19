@@ -1,9 +1,9 @@
 {
-  "version": "1.6.0",
-  "version_code": 55,
+  "version": "1.6.1",
+  "version_code": 56,
   "download_url": "https://movieverse.click/download/app",
   "cdn_download_url": "https://movieverse.click/download/app",
   "fallback_url": "https://github.com/nibbleplus1-a11y/MovieBox/releases/latest/download/MovieVerse.apk",
-  "changelog": "🚀 v1.6.0: Live Sports (Sportzfy-style match cards & custom player), Pakistani/Indian/K-Drama regional sections, User Request & Broken-Stream Report system, and AdMob integration.",
+  "changelog": "🔥 Big Upgrade! What's New in v1.6.1:\n• ⚽ Live Sports Hub — Watch live matches in a sleek new match-card player with fast server switching\n• 🎭 New Drama Worlds — Dedicated Pakistani Dramas, Indian Dramas & K-Dramas sections\n• ⚡ Smoother & Faster — Instant playback, cleaner UI & seamless 1-tap in-app updates\n• 📩 Request Movies & Shows — Ask for any title or report broken links right inside the app!",
   "force_update": true
 }
