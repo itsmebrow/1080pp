@@ -349,7 +349,7 @@ object TvAdManager {
     fun shouldShowPreroll(config: AdConfigDto): Boolean {
         if (!config.enabled || !config.videoPreroll.enabled) return false
         val now = System.currentTimeMillis()
-        val cooldownMs = config.videoPreroll.cooldownSeconds.coerceAtLeast(30) * 1000L
+        val cooldownMs = config.monetag.prerollCooldownSeconds.coerceAtLeast(30) * 1000L
         return now - lastPrerollAtMs >= cooldownMs
     }
 
