@@ -4734,6 +4734,11 @@ async def resolve_live_sports_streams(channel_id: str, response: Response):
             ],
         }
 
+    cache_key = f"sports:resolve:{channel_id}"
+    cached_res = app_cache.get(cache_key)
+    if isinstance(cached_res, dict) and cached_res.get("streams"):
+        return cached_res
+
     target = f"{LIVE_SPORTS_URL}/stream/tv/{urllib.parse.quote(channel_id, safe='')}.json"
     raw_streams = []
     try:
@@ -4812,12 +4817,14 @@ async def resolve_live_sports_streams(channel_id: str, response: Response):
         hdrs = {"User-Agent": ua or "Mozilla/5.0"}
         if ref:
             hdrs["Referer"] = ref
+        if origin_h:
+            hdrs["Origin"] = origin_h
         try:
-            async with httpx.AsyncClient(timeout=4.5, follow_redirects=True) as pw_client:
-                for attempt in range(3):
+            async with httpx.AsyncClient(timeout=8.0, follow_redirects=True) as pw_client:
+                for attempt in range(2):
                     resp = await pw_client.get(probe_u, headers=hdrs)
-                    if resp.status_code == 503 and attempt < 2:
-                        await asyncio.sleep(0.8)
+                    if resp.status_code == 503 and attempt < 1:
+                        await asyncio.sleep(0.6)
                         continue
                     if resp.status_code == 200:
                         body = resp.text
@@ -4997,7 +5004,10 @@ async def resolve_live_sports_streams(channel_id: str, response: Response):
                 "isLive": True,
             })
 
-    return {"channel_id": channel_id, "count": len(out), "streams": out}
+    res_payload = {"channel_id": channel_id, "count": len(out), "streams": out}
+    if out:
+        app_cache.set(cache_key, res_payload, ttl=25)
+    return res_payload
 
 
 def _is_safe_public_sports_url(url: str) -> bool:

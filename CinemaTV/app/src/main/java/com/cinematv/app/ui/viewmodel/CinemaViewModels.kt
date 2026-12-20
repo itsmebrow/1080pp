@@ -351,7 +351,7 @@ class PlayerViewModel(private val repository: CinemaRepository) : ViewModel() {
     fun switchToProxyFallback(): Boolean {
         val cur = _uiState.value
         val active = cur.activeStream ?: return false
-        if (!cur.useProxy && !active.url.contains("/api/torrent/stream/")) {
+        if (!cur.useProxy && !active.url.contains("/api/torrent/stream/") && !active.url.contains("/api/sports/")) {
             _uiState.value = cur.copy(useProxy = true)
             return true
         }
@@ -360,7 +360,7 @@ class PlayerViewModel(private val repository: CinemaRepository) : ViewModel() {
         if (next != null) {
             _uiState.value = cur.copy(
                 activeStream = next,
-                useProxy = !next.url.contains("/api/torrent/stream/")
+                useProxy = !next.url.contains("/api/torrent/stream/") && !next.url.contains("/api/sports/")
             )
             return true
         }

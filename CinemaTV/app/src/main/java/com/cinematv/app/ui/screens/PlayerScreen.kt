@@ -85,6 +85,7 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.okhttp.OkHttpDataSource
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.AspectRatioFrameLayout
@@ -107,6 +108,7 @@ import com.cinematv.app.ui.viewmodel.PlayerViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.OkHttpClient
 import java.util.Locale
 import java.util.concurrent.TimeUnit
@@ -292,7 +294,16 @@ fun PlayerScreen(
             .setUsage(C.USAGE_MEDIA)
             .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
             .build()
+        val loadControl = DefaultLoadControl.Builder()
+            .setBufferDurationsMs(
+                15_000, // minBufferMs
+                45_000, // maxBufferMs
+                2_000,  // bufferForPlaybackMs (fast live startup)
+                4_000,  // bufferForPlaybackAfterRebufferMs
+            )
+            .build()
         ExoPlayer.Builder(context)
+            .setLoadControl(loadControl)
             .setAudioAttributes(audioAttrs, true)
             .setMediaSourceFactory(DefaultMediaSourceFactory(dataSourceFactory))
             .setVideoScalingMode(C.VIDEO_SCALING_MODE_SCALE_TO_FIT)
@@ -421,17 +432,36 @@ fun PlayerScreen(
         if (raw.isBlank()) "" else if (state.useProxy) CinemaApiService.buildProxyStreamUrl(raw) else raw
     }
 
+    var seekPreviewUnavailable by remember(seekSourceUrl) { mutableStateOf(false) }
+
+    // Pre-initialize MediaMetadataRetriever in the background for VOD MP4s so seek frames appear instantly
+    LaunchedEffect(seekSourceUrl) {
+        seekPreviewBitmap = null
+        seekPreviewUnavailable = false
+        if (seekSourceUrl.isBlank() || subjectId.startsWith("sport_") || seekSourceUrl.contains(".m3u8")) {
+            seekPreviewUnavailable = true
+        }
+    }
+
     LaunchedEffect(seekPreviewActive, seekSourceUrl) {
-        if (!seekPreviewActive || seekSourceUrl.isBlank()) return@LaunchedEffect
+        if (!seekPreviewActive || seekSourceUrl.isBlank() || seekPreviewUnavailable) return@LaunchedEffect
         withContext(Dispatchers.IO) {
             val retriever = MediaMetadataRetriever()
             var initialized = false
             try {
+                val ref = activeStream?.referer?.takeIf { it.isNotBlank() } ?: "https://movie-box.co/"
                 val hdrs = mapOf(
-                    "Referer" to "https://movie-box.co/",
+                    "Referer" to ref,
                     "User-Agent" to "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
                 )
-                retriever.setDataSource(seekSourceUrl, hdrs)
+                val ready = withTimeoutOrNull(4500L) {
+                    retriever.setDataSource(seekSourceUrl, hdrs)
+                    true
+                } ?: false
+                if (!ready) {
+                    withContext(Dispatchers.Main) { seekPreviewUnavailable = true }
+                    return@withContext
+                }
                 initialized = true
                 var lastBucket = -1L
                 while (seekPreviewActive) {
@@ -443,9 +473,11 @@ fun PlayerScreen(
                         if (cached != null && !cached.isRecycled) {
                             withContext(Dispatchers.Main) { seekPreviewBitmap = cached }
                         } else {
-                            val frame = runCatching {
-                                retriever.getFrameAtTime(target * 1000L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
-                            }.getOrNull()
+                            val frame = withTimeoutOrNull(2500L) {
+                                runCatching {
+                                    retriever.getFrameAtTime(target * 1000L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                                }.getOrNull()
+                            }
                             if (frame != null) {
                                 val scaled = Bitmap.createScaledBitmap(frame, 320, 180, true).also {
                                     if (it !== frame) frame.recycle()
@@ -458,8 +490,19 @@ fun PlayerScreen(
                     delay(120L)
                 }
             } catch (_: Throwable) {
+                withContext(Dispatchers.Main) { seekPreviewUnavailable = true }
             } finally {
                 if (initialized) runCatching { retriever.release() } else runCatching { retriever.release() }
+            }
+        }
+    }
+
+    // Auto-failover live sports if buffering stalls for >12s on a dead/slow feed
+    LaunchedEffect(isBuffering, activeStream?.url, state.loading) {
+        if (subjectId.startsWith("sport_") && isBuffering && !state.loading && activeStream != null) {
+            delay(12_000L)
+            if (isBuffering && !state.loading) {
+                viewModel.switchToProxyFallback()
             }
         }
     }
@@ -578,7 +621,7 @@ fun PlayerScreen(
     }
 
     var resizeMode by remember { mutableIntStateOf(AspectRatioFrameLayout.RESIZE_MODE_FIT) }
-    var tvUpscaleEnhanced by remember { mutableStateOf(true) }
+    var tvUpscaleEnhanced by remember { mutableStateOf(false) }
     var streamReported by remember(subjectId, season, episode) { mutableStateOf(false) }
     val scaleLabel = when (resizeMode) {
         AspectRatioFrameLayout.RESIZE_MODE_ZOOM -> "Zoom"
@@ -598,11 +641,18 @@ fun PlayerScreen(
     LaunchedEffect(tvUpscaleEnhanced) {
         if (appliedUpscaleState == tvUpscaleEnhanced) return@LaunchedEffect
         val isInitial = (appliedUpscaleState == null)
+        if (!isInitial) {
+            // Debounce rapid clicks so codec/GL pipeline never re-prepares in an infinite loop
+            delay(350L)
+        }
         appliedUpscaleState = tvUpscaleEnhanced
         runCatching {
             val wasActive = !isInitial && exoPlayer.playbackState != Player.STATE_IDLE
             val resumePos = if (wasActive) exoPlayer.currentPosition.coerceAtLeast(0L) else 0L
             val wasPlaying = if (wasActive) exoPlayer.playWhenReady else false
+            if (wasActive) {
+                exoPlayer.stop()
+            }
             exoPlayer.setVideoEffects(
                 if (tvUpscaleEnhanced) TvUpscaleEffects.createEffects() else emptyList(),
             )
@@ -1329,9 +1379,10 @@ fun PlayerScreen(
                         )
                     } else {
                         Text(
-                            text = "Loading scene…",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = Color.White.copy(alpha = 0.65f),
+                            text = if (seekPreviewUnavailable) formatMs(seekPreviewTargetMs) else "Loading scene…",
+                            style = if (seekPreviewUnavailable) MaterialTheme.typography.titleMedium else MaterialTheme.typography.labelSmall,
+                            fontWeight = if (seekPreviewUnavailable) FontWeight.Bold else FontWeight.Normal,
+                            color = Color.White.copy(alpha = if (seekPreviewUnavailable) 0.9f else 0.65f),
                         )
                     }
                     Box(

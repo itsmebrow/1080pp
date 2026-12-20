@@ -287,23 +287,38 @@ export function usePlayerState() {
             quality_value: s.quality_value || 1080,
             url: String(s.url).startsWith('http') ? s.url : `${BASE}${s.url}`,
             size_mb: 0,
-            headers: {},
-          }));
+            headers: s.headers || {},
+            healthy: Boolean(s.healthy),
+          } as any));
         if (mapped.length === 0) {
           setError('No live stream available for this match right now.');
           setLoading(false);
           setIsBuffering(false);
           return;
         }
+        // Prefer healthy streams first, then keep remaining servers for automatic failover
+        const orderedSports = [
+          ...mapped.filter((s: any) => s.healthy),
+          ...mapped.filter((s: any) => !s.healthy),
+        ];
+        const firstSport = orderedSports[0];
+        playableStreamsRef.current = orderedSports;
+        activeStreamRef.current = firstSport;
+        streamUrlRef.current = firstSport.url;
         setStreamData({
           subject_id: subjectId,
           title,
-          streams: mapped,
+          streams: orderedSports,
           dubs: [],
           captions: [],
         } as any);
-        setActiveStream(mapped[0]);
-        setSelectedServer(mapped[0].source || 'S1');
+        setActiveStream(firstSport);
+        setSelectedServer(firstSport.source || 'S1');
+        setUseIframe(false);
+        setIframeServerName('');
+        setStreamReferer('');
+        setStreamUrl(firstSport.url);
+        setIsPlaying(true);
         setLoading(false);
         return;
       }
@@ -806,7 +821,7 @@ export function usePlayerState() {
             }
             const curStream = activeStreamRef.current;
             const curUrl = streamUrlRef.current;
-            if (curStream && curUrl && !curUrl.includes('/api/proxy/stream')) {
+            if (curStream && curUrl && !curUrl.includes('/api/proxy/stream') && !curUrl.includes('/api/sports/')) {
               console.log('Direct CDN error/stall, failing over to proxy stream');
               // Prefer 720p/480p when falling back to VPS proxy to prevent proxy buffering
               const proxyTarget =
