@@ -4451,8 +4451,15 @@ def _extract_match_meta(
 
     if (is_live or is_upcoming) and kickoff_ts is not None:
         delta_min = (now_ts - kickoff_ts) / 60.0
-        # Cricket matches run 4–8 hours (T20/ODI/Test); Football/Basketball run ~2–2.5 hours
-        max_live_min = 480.0 if "CRICKET" in sport.upper() else 150.0
+        sport_u = sport.upper()
+        meta_text_u = f"{clean_name} {league}".upper()
+        if "CRICKET" in sport_u:
+            is_long_cricket = any(k in meta_text_u for k in ("TEST", "ODI", "ONE DAY", "50 OVER", "SHEFFIELD", "COUNTY"))
+            max_live_min = 420.0 if is_long_cricket else 230.0
+        elif "FOOTBALL" in sport_u or "SOCCER" in sport_u:
+            max_live_min = 130.0
+        else:
+            max_live_min = 150.0
         if -20.0 <= delta_min <= max_live_min:
             derived_status = "live"
             if delta_min < 0:
@@ -4498,10 +4505,9 @@ async def get_live_sports_channels(response: Response):
 
     try:
         async with httpx.AsyncClient(timeout=10.0, follow_redirects=True) as client:
-            r_live, r_up, r_net = await asyncio.gather(
+            r_live, r_up = await asyncio.gather(
                 client.get(f"{LIVE_SPORTS_URL}/catalog/tv/nuvio_sports_live.json"),
                 client.get(f"{LIVE_SPORTS_URL}/catalog/tv/nuvio_sports_upcoming.json"),
-                client.get(f"{LIVE_SPORTS_URL}/catalog/tv/nuvio_sports_networks.json"),
                 return_exceptions=True,
             )
     except Exception as exc:
@@ -4517,22 +4523,19 @@ async def get_live_sports_channels(response: Response):
 
     live_metas = _parse_metas(r_live)
     up_metas = _parse_metas(r_up)
-    net_metas = _parse_metas(r_net)
-    if not (live_metas or up_metas or net_metas) and LIVE_SPORTS_URL != LOCAL_LIVE_SPORTS_URL:
+    if not (live_metas or up_metas) and LIVE_SPORTS_URL != LOCAL_LIVE_SPORTS_URL:
         try:
             async with httpx.AsyncClient(timeout=8.0) as client:
-                r_live, r_up, r_net = await asyncio.gather(
+                r_live, r_up = await asyncio.gather(
                     client.get(f"{LOCAL_LIVE_SPORTS_URL}/catalog/tv/nuvio_sports_live.json"),
                     client.get(f"{LOCAL_LIVE_SPORTS_URL}/catalog/tv/nuvio_sports_upcoming.json"),
-                    client.get(f"{LOCAL_LIVE_SPORTS_URL}/catalog/tv/nuvio_sports_networks.json"),
                     return_exceptions=True,
                 )
             live_metas = _parse_metas(r_live)
             up_metas = _parse_metas(r_up)
-            net_metas = _parse_metas(r_net)
         except Exception:
             pass
-    if not (live_metas or up_metas or net_metas):
+    if not (live_metas or up_metas):
         return {"available": False, "channels": [], "categories": [], "error": "Nuvio Live Sports returned empty catalog"}
 
     channels: List[Dict[str, Any]] = []
@@ -4590,7 +4593,6 @@ async def get_live_sports_channels(response: Response):
 
     _add_metas(live_metas, True, False, "Live Sports")
     _add_metas(up_metas, False, True, "Upcoming Matches")
-    _add_metas(net_metas, False, False, "24/7 Sports TV")
 
     # Sort Live matches by major sport priority (Cricket/Football first), then freshest kickoff
     now_ts = time.time()
@@ -4601,15 +4603,6 @@ async def get_live_sports_channels(response: Response):
         abs(now_ts - (c.get("kickoff_ts") or 0)) if c.get("kickoff_ts") else 999999,
     ))
     non_live = [c for c in channels if not c.get("is_live_event")]
-
-    # Enrich 24/7 Sports TV ONLY (never Live) with curated direct HTTPS channels from iptv-org sports.m3u
-    iptv_channels = await _get_iptv_org_sports_channels()
-    for ic in iptv_channels:
-        if ic["id"] not in seen_ids:
-            seen_ids.add(ic["id"])
-            non_live.append(ic)
-            if "24/7 Sports TV" not in categories_set:
-                categories_set.append("24/7 Sports TV")
 
     channels = live_list + non_live
 
@@ -4762,18 +4755,21 @@ async def resolve_live_sports_streams(channel_id: str, response: Response):
     if not raw_streams:
         return {"streams": [], "error": "No streams available"}
 
-    # Sort dedicated sport channels & H264 streams first so Cricket matches open on Cricket channels (not Darts)
+    # Sort clean digital event-only feeds (FanCode/Tapmad/SonyLIV/Sktech) BEFORE 24/7 TV channels with commercials
     def _stream_sort_key(st: Dict[str, Any]) -> tuple:
         title_s = str(st.get("title") or st.get("name") or "").upper()
         url_s = str(st.get("url") or "").lower()
         is_hevc = 1 if ("HEVC" in title_s or "H265" in title_s or "265" in title_s) else 0
+        is_digital_event = 0 if any(k in title_s or k in url_s for k in (
+            "FANCODE", "SKTECH", "TAPMAD", "SONYLIV", "HOTSTAR", "WILLOW", "CRICBUZZ", "EVENT"
+        )) else 1
         is_dedicated = 0 if any(k in title_s for k in (
             "CRICKET", "WILLOW", "ASTRO", "FOX CRICKET", "STAR SPORTS", "TEN SPORTS",
             "PTV", "A SPORTS", "SUPERSPORT CRICKET", "LALIGA", "PREMIER LEAGUE", "BEIN", "SKY SPORTS+"
         )) else 1
         is_1080 = 0 if "1080" in title_s else (1 if "720" in title_s else 2)
         is_direct = 0 if url_s.startswith("https://stream.nuviosports.xyz") else 1
-        return (is_hevc, is_dedicated, is_direct, is_1080)
+        return (is_hevc, is_digital_event, is_dedicated, is_direct, is_1080)
 
     raw_streams = sorted([s for s in raw_streams if isinstance(s, dict) and s.get("url")], key=_stream_sort_key)
 
