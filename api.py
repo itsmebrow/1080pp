@@ -4771,6 +4771,14 @@ async def resolve_live_sports_streams(channel_id: str, response: Response):
         is_direct = 0 if url_s.startswith("https://stream.nuviosports.xyz") else 1
         return (is_hevc, is_digital_event, is_dedicated, is_direct, is_1080)
 
+    # Filter out channels explicitly marked Ended / No event / Next when active channels exist
+    active_raw = [
+        s for s in raw_streams
+        if isinstance(s, dict) and s.get("url")
+        and not re.search(r"·\s*(ended|no event|next)\b", str(s.get("title") or s.get("name") or ""), re.IGNORECASE)
+    ]
+    if active_raw:
+        raw_streams = active_raw
     raw_streams = sorted([s for s in raw_streams if isinstance(s, dict) and s.get("url")], key=_stream_sort_key)
 
     def _extract_channel_label(raw_title: str, idx: int) -> str:
@@ -4866,7 +4874,28 @@ async def resolve_live_sports_streams(channel_id: str, response: Response):
         (idx, deduped_streams[idx], warm_results[idx])
         for idx in range(len(deduped_streams))
     ]
-    ordered_pairs.sort(key=lambda item: (0 if item[2][0] else 1, item[0]))
+    # Keep only verified healthy streams so the player never stalls 60s on dead 503/403 feeds
+    healthy_pairs = [p for p in ordered_pairs if p[2][0]]
+    if not healthy_pairs and LIVE_SPORTS_URL != LOCAL_LIVE_SPORTS_URL:
+        try:
+            fb_target = f"{LOCAL_LIVE_SPORTS_URL}/stream/tv/{urllib.parse.quote(channel_id, safe='')}.json"
+            async with httpx.AsyncClient(timeout=8.0) as client:
+                r2 = await client.get(fb_target)
+                if r2.status_code == 200:
+                    fb_raw = [s for s in (r2.json().get("streams") or []) if isinstance(s, dict) and s.get("url")]
+                    fb_raw.sort(key=_stream_sort_key)
+                    if fb_raw:
+                        fb_dedup = [(fb_raw[0], str(fb_raw[0].get("title") or fb_raw[0].get("name") or ""), _extract_channel_label(str(fb_raw[0].get("title") or fb_raw[0].get("name") or ""), 1))]
+                        fb_warm = await _prewarm_and_classify(str(fb_dedup[0][0].get("url") or "").strip(), "", "")
+                        if fb_warm[0]:
+                            healthy_pairs = [(0, fb_dedup[0], fb_warm)]
+        except Exception:
+            pass
+
+    if not healthy_pairs:
+        return {"channel_id": channel_id, "count": 0, "streams": [], "error": "This match stream is offline or at full capacity right now."}
+
+    ordered_pairs = sorted(healthy_pairs, key=lambda item: item[0])
 
     out = []
     for _, (st, title, ch_lbl), (is_healthy, route_mode) in ordered_pairs:
