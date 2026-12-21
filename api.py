@@ -4460,14 +4460,14 @@ def _extract_match_meta(
             max_live_min = 130.0
         else:
             max_live_min = 150.0
-        if -20.0 <= delta_min <= max_live_min:
+        if -5.0 <= delta_min <= max_live_min:
             derived_status = "live"
             if delta_min < 0:
-                derived_time = f"Starts in {int(abs(delta_min))}m"
+                derived_time = "Starting now"
             else:
                 mins_in = int(delta_min)
-                derived_time = f"LIVE · {mins_in // 60}h {mins_in % 60}m" if mins_in >= 60 else f"LIVE · {mins_in}m"
-        elif delta_min < -20.0:
+                derived_time = f"{mins_in // 60}h {mins_in % 60}m" if mins_in >= 60 else f"{mins_in}m"
+        elif delta_min < -5.0:
             derived_status = "upcoming"
             mins_until = int(abs(delta_min))
             if mins_until < 60:

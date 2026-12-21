@@ -652,17 +652,19 @@ export function usePlayerState() {
     setSheetSeason(se);
     setBottomSheet('none');
     resetControlsTimer();
-    WatchProgressService.save({
-      subject_id: currentId,
-      title: (title || streamData?.title) as string,
-      cover: (coverRef.current || cover || '') as string,
-      type: 'TV Series',
-      season: se,
-      episode: ep,
-      currentTime: 0,
-      duration: 0,
-      progress: 0,
-    });
+    if (!currentId.startsWith('sport_')) {
+      WatchProgressService.save({
+        subject_id: currentId,
+        title: (title || streamData?.title) as string,
+        cover: (coverRef.current || cover || '') as string,
+        type: 'TV Series',
+        season: se,
+        episode: ep,
+        currentTime: 0,
+        duration: 0,
+        progress: 0,
+      });
+    }
   };
 
   const searchOnlineSubs = useCallback(async () => {
@@ -711,7 +713,7 @@ export function usePlayerState() {
             const dur = msg.duration || duration || 0;
             setCurrentTime(cur);
             if (msg.duration && msg.duration > 0) setDuration(msg.duration);
-            if (cur > 5 && Date.now() - lastSaveTimeRef.current > 4000) {
+            if (!currentId.startsWith('sport_') && cur > 5 && Date.now() - lastSaveTimeRef.current > 4000) {
               lastSaveTimeRef.current = Date.now();
               WatchProgressService.save({
                 subject_id: currentId,
@@ -746,7 +748,7 @@ export function usePlayerState() {
             break;
           case 'pause': {
             setIsPlaying(false);
-            if (currentTime > 5) {
+            if (!currentId.startsWith('sport_') && currentTime > 5) {
               WatchProgressService.save({
                 subject_id: currentId,
                 title: (title || streamData?.title) as string,
@@ -779,17 +781,19 @@ export function usePlayerState() {
           case 'ended': {
             setIsPlaying(false);
             setHasEnded(true);
-            WatchProgressService.save({
-              subject_id: currentId,
-              title: (title || streamData?.title) as string,
-              cover: (coverRef.current || cover || '') as string,
-              type: isSeriesType ? 'TV Series' : 'Movie',
-              season: isSeriesType ? currentSeason : 0,
-              episode: isSeriesType ? currentEpisode : 0,
-              currentTime: Math.floor(duration || currentTime),
-              duration: Math.floor(duration),
-              progress: 100,
-            });
+            if (!currentId.startsWith('sport_')) {
+              WatchProgressService.save({
+                subject_id: currentId,
+                title: (title || streamData?.title) as string,
+                cover: (coverRef.current || cover || '') as string,
+                type: isSeriesType ? 'TV Series' : 'Movie',
+                season: isSeriesType ? currentSeason : 0,
+                episode: isSeriesType ? currentEpisode : 0,
+                currentTime: Math.floor(duration || currentTime),
+                duration: Math.floor(duration),
+                progress: 100,
+              });
+            }
             if (isSeriesType && seasonsData.length > 0) {
               const curSeason = seasonsData.find(s => Number(s.season) === Number(currentSeason));
               const hasNextEp = curSeason?.episodes.some(e => Number(e.episode) === Number(currentEpisode) + 1);
@@ -805,13 +809,15 @@ export function usePlayerState() {
             break;
           }
           case 'buffer_stall': {
-            // Auto step-down quality if current stream is buffering for >9s
+            // Auto step-down quality or switch live sports server if buffering >9s
             const cur = activeStreamRef.current;
             if (cur) {
               const curQ = cur.quality_value || 1080;
-              const lower = playableStreamsRef.current.find(
-                s => (s.quality_value || 0) > 0 && (s.quality_value || 0) < curQ && !failedStreamUrlsRef.current.has(s.url)
-              );
+              const lower = currentId.startsWith('sport_')
+                ? playableStreamsRef.current.find(s => s.url !== cur.url && !failedStreamUrlsRef.current.has(s.url))
+                : playableStreamsRef.current.find(
+                    s => (s.quality_value || 0) > 0 && (s.quality_value || 0) < curQ && !failedStreamUrlsRef.current.has(s.url)
+                  );
               if (lower) {
                 failedStreamUrlsRef.current.add(cur.url);
                 const ref = sanitizeReferer(lower.headers?.Referer);

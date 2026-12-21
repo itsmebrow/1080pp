@@ -43,7 +43,7 @@ export default function LiveSportsScreen() {
   const [channels, setChannels] = useState<SportChannel[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
-  const [statusTab, setStatusTab] = useState<'live' | 'upcoming' | 'channel' | 'all'>('live');
+  const [statusTab, setStatusTab] = useState<'live' | 'upcoming' | 'all'>('live');
   const [sportFilter, setSportFilter] = useState<string>('all');
   const [query, setQuery] = useState('');
 
@@ -66,13 +66,12 @@ export default function LiveSportsScreen() {
   }, []);
 
   const countsByStatus = useMemo(() => {
-    let live = 0, upcoming = 0, channel = 0;
+    let live = 0, upcoming = 0;
     for (const c of channels) {
       if (c.status === 'live') live++;
       else if (c.status === 'upcoming') upcoming++;
-      else channel++;
     }
-    return { live, upcoming, channel, all: channels.length };
+    return { live, upcoming, all: live + upcoming };
   }, [channels]);
 
   const sportCircles = useMemo(() => {
@@ -137,7 +136,7 @@ export default function LiveSportsScreen() {
         />
       </View>
 
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.circlesRow}>
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.hScroll} contentContainerStyle={styles.circlesRow}>
         {sportCircles.map((sp) => {
           const active = sportFilter === sp.key;
           return (
@@ -162,11 +161,10 @@ export default function LiveSportsScreen() {
         })}
       </ScrollView>
 
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.statusRow}>
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.hScroll} contentContainerStyle={styles.statusRow}>
         {([
           { id: 'live', label: `Live (${countsByStatus.live})` },
           { id: 'upcoming', label: `Upcoming (${countsByStatus.upcoming})` },
-          { id: 'channel', label: `24/7 TV (${countsByStatus.channel})` },
           { id: 'all', label: `All (${countsByStatus.all})` },
         ] as const).map((t) => {
           const active = statusTab === t.id;
@@ -211,7 +209,7 @@ export default function LiveSportsScreen() {
                   <View style={styles.timeWrap}>
                     {isLive && <View style={styles.liveDot} />}
                     <Text style={[styles.timeText, isLive && styles.timeTextLive]}>
-                      {isLive ? `LIVE${item.match_time ? ' · ' + item.match_time : ''}` : (item.match_time || '24/7')}
+                      {item.match_time || (isLive ? 'LIVE' : 'Upcoming')}
                     </Text>
                   </View>
                 </View>
@@ -260,6 +258,7 @@ const styles = StyleSheet.create({
   refreshBtn: { padding: 8, borderRadius: 20, backgroundColor: 'rgba(255,255,255,0.08)' },
   searchWrap: { flexDirection: 'row', alignItems: 'center', marginHorizontal: 14, marginBottom: 10, paddingHorizontal: 12, height: 40, borderRadius: 12, backgroundColor: '#0f172a', borderWidth: 1, borderColor: 'rgba(255,255,255,0.08)', gap: 8 },
   searchInput: { flex: 1, color: '#f8fafc', fontSize: 13 },
+  hScroll: { flexGrow: 0, flexShrink: 0 },
   circlesRow: { paddingHorizontal: 14, gap: 14, paddingBottom: 12 },
   circleItem: { alignItems: 'center', width: 60 },
   circleRing: { width: 50, height: 50, borderRadius: 25, backgroundColor: '#0f172a', borderWidth: 1.5, borderColor: 'rgba(255,255,255,0.14)', alignItems: 'center', justifyContent: 'center' },

@@ -12,8 +12,8 @@ android {
         applicationId = "com.cinematv.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 22
-        versionName = "1.4.3"
+        versionCode = 23
+        versionName = "1.4.4"
     }
 
     signingConfigs {

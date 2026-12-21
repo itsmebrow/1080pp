@@ -140,7 +140,7 @@ export default function HomeScreen() {
       WatchProgressService.getAll()
         .then((items) => {
           if (!active) return;
-          const valid = (items || []).filter((p) => p && p.currentTime > 5);
+          const valid = (items || []).filter((p) => p && p.currentTime > 5 && !String(p.subject_id || '').startsWith('sport_'));
           valid.sort((a, b) => (b.savedAt || 0) - (a.savedAt || 0));
 
           // 1. Deduplicate by clean title to avoid duplicate dub entries
@@ -178,7 +178,7 @@ export default function HomeScreen() {
               );
               if (match && match.cover) {
                 cw.cover = match.cover;
-                WatchProgressService.save(cw).catch(() => {});
+                WatchProgressService.save(cw).catch(() => { });
               }
             }
             return cw;
@@ -201,7 +201,7 @@ export default function HomeScreen() {
       const data = await api.feed();
       setFeed(data);
       setError(null);
-      AsyncStorage.setItem(CACHE_KEY, JSON.stringify(data)).catch(() => {});
+      AsyncStorage.setItem(CACHE_KEY, JSON.stringify(data)).catch(() => { });
     } catch (e: any) {
       if (!feed) {
         setError('Could not connect to streaming server. Please verify network connection.');
@@ -222,7 +222,7 @@ export default function HomeScreen() {
             setFeed(parsed);
             setLoading(false);
           }
-        } catch {}
+        } catch { }
       }
     }).finally(() => {
       // 2. Fetch fresh feed in background

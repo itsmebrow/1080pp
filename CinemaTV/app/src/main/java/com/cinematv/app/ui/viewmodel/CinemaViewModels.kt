@@ -375,6 +375,7 @@ class PlayerViewModel(private val repository: CinemaRepository) : ViewModel() {
         overrideEpisode: Int? = null,
         overrideRatio: Float? = null
     ) {
+        if (subjectId.startsWith("sport_")) return
         if (overrideSeason == null && positionMs < 1_000L) return
         val cur = _uiState.value
         val effSe = overrideSeason ?: cur.season
