@@ -443,10 +443,6 @@ class DownloadManager {
       current.subtitlePath = subDestination;
       await this.persistTasks();
       this.notify();
-
-      if (useNativeService && NativeDownloader?.saveSubtitleFile) {
-        await NativeDownloader.saveSubtitleFile(subFilename, text).catch(() => null);
-      }
     } catch (e) {
       console.warn('Subtitle download error:', e);
     }

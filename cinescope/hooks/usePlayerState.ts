@@ -75,8 +75,9 @@ export const pickBestDirectStream = (streams: StreamSource[]): StreamSource => {
 export function usePlayerState() {
   const navigation = useNavigation<any>();
   const route = useRoute<any>();
+  const rawParams = (route.params as any) || {};
+  const initialId: string = rawParams.id || rawParams.subjectId || '';
   const {
-    id: initialId,
     title,
     cover,
     initialDub,
@@ -413,7 +414,6 @@ export function usePlayerState() {
         } catch { }
       }
 
-      // Load official subtitles using initialId or subjectId (official subs are tied to root ID)
       const targetCaptionId = initialId || subjectId;
       api.captions(targetCaptionId, se, ep).then((capData) => {
         if (loadTokenRef.current !== token) return;
@@ -426,7 +426,12 @@ export function usePlayerState() {
             isOnline: false,
           }));
           formatted.forEach(item => cachedSubsRef.current.set(item.id, item));
-          setSubtitlesList(Array.from(cachedSubsRef.current.values()));
+          const allSubs = Array.from(cachedSubsRef.current.values());
+          setSubtitlesList(allSubs);
+          const engSub = allSubs.find(s => /english|\beng\b/i.test(s.language)) || allSubs[0];
+          if (engSub) {
+            setActiveSubtitle(prev => prev || engSub);
+          }
         } else {
           // ── Auto-search online subs when backend has none ──────────────
           // Small delay so the stream starts loading first
@@ -444,7 +449,12 @@ export function usePlayerState() {
                   isOnline: true,
                 }));
                 online.forEach(item => cachedSubsRef.current.set(item.id, item));
-                setSubtitlesList(Array.from(cachedSubsRef.current.values()));
+                const allSubs = Array.from(cachedSubsRef.current.values());
+                setSubtitlesList(allSubs);
+                const engSub = allSubs.find(s => /english|\beng\b/i.test(s.language)) || allSubs[0];
+                if (engSub) {
+                  setActiveSubtitle(prev => prev || engSub);
+                }
               }
             }).catch(() => { });
           }, 2500);
@@ -481,7 +491,10 @@ export function usePlayerState() {
     }
     if (!initialId) return;
     loadStreams(currentId, currentSeason, currentEpisode);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // Cancel any in-flight stream load on unmount
+    return () => {
+      loadTokenRef.current = Symbol();
+    };
   }, [currentId, currentSeason, currentEpisode]);
 
   const sendVideoCommand = useCallback((jsCode: string) => {
@@ -868,7 +881,13 @@ export function usePlayerState() {
   );
 
   const handleBack = () => {
-    if (isFullscreen) { toggleFullscreen(); } else { navigation.goBack(); }
+    if (isFullscreen) {
+      toggleFullscreen();
+    } else {
+      loadTokenRef.current = Symbol();
+      sendVideoCommand('if(window.videoEl){ try{ window.videoEl.pause(); window.videoEl.removeAttribute("src"); window.videoEl.load(); }catch(e){} }');
+      navigation.goBack();
+    }
   };
 
   return {

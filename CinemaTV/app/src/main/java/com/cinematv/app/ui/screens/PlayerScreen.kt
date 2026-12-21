@@ -400,6 +400,27 @@ fun PlayerScreen(
                 }
             }
 
+            override fun onTracksChanged(tracks: androidx.media3.common.Tracks) {
+                val sub = state.activeSubtitle
+                if (sub != null) {
+                    val builder = exoPlayer.trackSelectionParameters.buildUpon()
+                        .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+                        .setPreferredTextLanguage(sub.language)
+                        .clearOverridesOfType(C.TRACK_TYPE_TEXT)
+                    val textGroups = tracks.groups.filter { it.type == C.TRACK_TYPE_TEXT }
+                    for (group in textGroups) {
+                        for (i in 0 until group.length) {
+                            val fmt = group.getTrackFormat(i)
+                            if (fmt.id == sub.id || fmt.label.equals(sub.language, ignoreCase = true) || fmt.language.equals(sub.language, ignoreCase = true)) {
+                                builder.setOverrideForType(androidx.media3.common.TrackSelectionOverride(group.mediaTrackGroup, i))
+                                break
+                            }
+                        }
+                    }
+                    exoPlayer.trackSelectionParameters = builder.build()
+                }
+            }
+
             override fun onPlayerError(error: PlaybackException) {
                 viewModel.switchToProxyFallback()
             }
@@ -637,13 +658,27 @@ fun PlayerScreen(
         }
     }
 
-    // Hardware-safe TV Upscale toggle (never attach Media3 GlEffect / setVideoEffects mid-stream,
-    // which stalls hardware MediaCodec decoders on Android TV boxes)
+    var appliedUpscaleState by remember { mutableStateOf<Boolean?>(null) }
     LaunchedEffect(tvUpscaleEnhanced) {
-        exoPlayer.videoScalingMode = if (resizeMode == AspectRatioFrameLayout.RESIZE_MODE_ZOOM) {
-            C.VIDEO_SCALING_MODE_SCALE_TO_FIT_WITH_CROPPING
-        } else {
-            C.VIDEO_SCALING_MODE_SCALE_TO_FIT
+        if (appliedUpscaleState == tvUpscaleEnhanced) return@LaunchedEffect
+        val isInitial = (appliedUpscaleState == null)
+        if (!isInitial) {
+            delay(350L)
+        }
+        appliedUpscaleState = tvUpscaleEnhanced
+        runCatching {
+            val wasActive = !isInitial && exoPlayer.playbackState != Player.STATE_IDLE
+            val curItem = if (wasActive) exoPlayer.currentMediaItem else null
+            val resumePos = if (wasActive) exoPlayer.currentPosition.coerceAtLeast(0L) else 0L
+            val wasPlaying = if (wasActive) exoPlayer.playWhenReady else false
+            exoPlayer.setVideoEffects(
+                if (tvUpscaleEnhanced) TvUpscaleEffects.createEffects() else emptyList(),
+            )
+            if (wasActive && curItem != null) {
+                exoPlayer.setMediaItem(curItem, resumePos)
+                exoPlayer.prepare()
+                exoPlayer.playWhenReady = wasPlaying
+            }
         }
     }
 

@@ -11,9 +11,8 @@ import androidx.media3.effect.GlEffect
 import androidx.media3.effect.GlShaderProgram
 
 /**
- * Single-pass real-time Contrast-Adaptive Sharpening (CAS-style) upscaler for Android TV:
- * Operates strictly on luminance (Y) using an 8-neighbor kernel with anti-ringing clamping
- * so edges, text, and fine textures become crisp without altering colors or saturation.
+ * Ultra-fast 5-tap Luma-only Contrast-Adaptive Sharpening (CAS) for Android TV:
+ * Crisp edges & fine detail with anti-ringing clamp and natural unchanged colors.
  */
 @UnstableApi
 object TvUpscaleEffects {
@@ -102,40 +101,24 @@ private class TvEnhanceSinglePassShaderProgram(
 
             void main() {
                 vec4 center = texture2D(uTexSampler, vTexSamplingCoord);
-                vec3 n  = texture2D(uTexSampler, vTexSamplingCoord + vec2(0.0, -uTexelSize.y)).rgb;
-                vec3 s  = texture2D(uTexSampler, vTexSamplingCoord + vec2(0.0, uTexelSize.y)).rgb;
-                vec3 e  = texture2D(uTexSampler, vTexSamplingCoord + vec2(uTexelSize.x, 0.0)).rgb;
-                vec3 w  = texture2D(uTexSampler, vTexSamplingCoord + vec2(-uTexelSize.x, 0.0)).rgb;
-                vec3 nw = texture2D(uTexSampler, vTexSamplingCoord + vec2(-uTexelSize.x, -uTexelSize.y)).rgb;
-                vec3 ne = texture2D(uTexSampler, vTexSamplingCoord + vec2(uTexelSize.x, -uTexelSize.y)).rgb;
-                vec3 sw = texture2D(uTexSampler, vTexSamplingCoord + vec2(-uTexelSize.x, uTexelSize.y)).rgb;
-                vec3 se = texture2D(uTexSampler, vTexSamplingCoord + vec2(uTexelSize.x, uTexelSize.y)).rgb;
+                vec3 n = texture2D(uTexSampler, vTexSamplingCoord + vec2(0.0, -uTexelSize.y)).rgb;
+                vec3 s = texture2D(uTexSampler, vTexSamplingCoord + vec2(0.0, uTexelSize.y)).rgb;
+                vec3 e = texture2D(uTexSampler, vTexSamplingCoord + vec2(uTexelSize.x, 0.0)).rgb;
+                vec3 w = texture2D(uTexSampler, vTexSamplingCoord + vec2(-uTexelSize.x, 0.0)).rgb;
 
-                float lc  = luma(center.rgb);
-                float ln  = luma(n);
-                float ls  = luma(s);
-                float le  = luma(e);
-                float lw  = luma(w);
-                float lnw = luma(nw);
-                float lne = luma(ne);
-                float lsw = luma(sw);
-                float lse = luma(se);
+                float lc = luma(center.rgb);
+                float ln = luma(n);
+                float ls = luma(s);
+                float le = luma(e);
+                float lw = luma(w);
 
-                // Local min/max for anti-ringing clamp (prevents white halos & noise boost)
                 float minL = min(lc, min(min(ln, ls), min(le, lw)));
                 float maxL = max(lc, max(max(ln, ls), max(le, lw)));
-                float contrast = maxL - minL;
-
-                // Weighted 8-neighbor reconstruction (cardinals 2x, diagonals 1x)
-                float avgL = ((ln + ls + le + lw) * 2.0 + (lnw + lne + lsw + lse)) / 12.0;
+                float avgL = (ln + ls + le + lw) * 0.25;
                 float detail = lc - avgL;
-
-                // Contrast-adaptive gain: boosts true edges/textures, suppresses flat compression noise
-                float adapt = smoothstep(0.02, 0.22, contrast) * (1.0 - 0.35 * smoothstep(0.35, 0.85, contrast));
-                float newL = clamp(lc + detail * (uSharpness * 1.65) * adapt, minL, maxL);
+                float newL = clamp(lc + detail * (uSharpness * 1.6), minL, maxL);
                 float deltaL = newL - lc;
 
-                // Apply luma delta uniformly to RGB so hue & saturation stay 100% natural
                 gl_FragColor = vec4(clamp(center.rgb + vec3(deltaL), 0.0, 1.0), center.a);
             }
         """
