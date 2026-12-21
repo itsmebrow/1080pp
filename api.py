@@ -4834,22 +4834,40 @@ async def resolve_live_sports_streams(channel_id: str, response: Response):
                         body = resp.text
                         if "#EXTM3U" not in body:
                             return (False, "proxy")
+                        base_m3u8_u = str(resp.url)
                         segs = [ln.strip() for ln in body.splitlines() if ln.strip() and not ln.startswith("#")]
-                        if not ref and not ua and segs and all(sg.startswith("https://") and "stream.nuviosports.xyz" not in sg for sg in segs[:4]):
-                            return (True, "direct")
-                        # Verify at least the latest segment is reachable from VPS (catches datacenter-IP-blocked hosts like 193.47.62.55)
-                        if segs and segs[-1].startswith("http://"):
-                            seg_hdrs = {"User-Agent": ua or "Mozilla/5.0"}
-                            if ref:
-                                seg_hdrs["Referer"] = ref
-                            if origin_h:
-                                seg_hdrs["Origin"] = origin_h
-                            try:
-                                seg_r = await pw_client.get(segs[-1], headers=seg_hdrs, timeout=3.0)
+                        # Follow 1-hop nested master playlist (e.g. index.m3u8 -> tracks-v1a1/mono.m3u8)
+                        if segs and (".m3u8" in segs[0].lower() or "/manifest" in segs[0].lower()):
+                            sub_u = urllib.parse.urljoin(base_m3u8_u, segs[0])
+                            sub_r = await pw_client.get(sub_u, headers=hdrs, timeout=4.0)
+                            if sub_r.status_code != 200 or "#EXTM3U" not in sub_r.text:
+                                return (False, "proxy")
+                            base_m3u8_u = str(sub_r.url)
+                            segs = [ln.strip() for ln in sub_r.text.splitlines() if ln.strip() and not ln.startswith("#")]
+                        if not segs:
+                            return (False, "proxy")
+                        latest_seg = urllib.parse.urljoin(base_m3u8_u, segs[-1])
+                        # Verify at least the latest segment (HTTP or HTTPS) actually streams bytes (catches 403/timeout hosts)
+                        seg_hdrs = {"User-Agent": ua or "Mozilla/5.0", "Range": "bytes=0-1023"}
+                        if ref:
+                            seg_hdrs["Referer"] = ref
+                        if origin_h:
+                            seg_hdrs["Origin"] = origin_h
+                        try:
+                            async with pw_client.stream("GET", latest_seg, headers=seg_hdrs, timeout=3.5) as seg_r:
                                 if seg_r.status_code >= 400:
                                     return (False, "proxy")
-                            except Exception:
-                                return (False, "proxy")
+                                got_chunk = False
+                                async for chunk in seg_r.aiter_bytes(chunk_size=512):
+                                    if chunk:
+                                        got_chunk = True
+                                        break
+                                if not got_chunk:
+                                    return (False, "proxy")
+                        except Exception:
+                            return (False, "proxy")
+                        if not ref and not ua and all(sg.startswith("https://") and "stream.nuviosports.xyz" not in sg for sg in segs[:4]):
+                            return (True, "direct")
                         return (True, "proxy")
                     return (False, "proxy")
         except Exception:
