@@ -7,6 +7,8 @@ import {
   TouchableOpacity,
   Linking,
   Platform,
+  ScrollView,
+  useWindowDimensions,
 } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { WebView } from 'react-native-webview';
@@ -31,6 +33,8 @@ export const PlayerAdModal: React.FC<PlayerAdModalProps> = ({
   onComplete,
   onClose,
 }) => {
+  const { width: winW, height: winH } = useWindowDimensions();
+  const isLandscape = winW > winH;
   const [secondsLeft, setSecondsLeft] = useState(3);
   const [canSkip, setCanSkip] = useState(false);
   const [shouldShow, setShouldShow] = useState(false);
@@ -128,63 +132,82 @@ export const PlayerAdModal: React.FC<PlayerAdModalProps> = ({
 
   return (
     <Modal visible={true} transparent={true} animationType="fade" onRequestClose={handleFinish}>
-      <View style={styles.overlay}>
-        <View style={styles.card}>
-          {/* Top sponsor badge */}
-          <View style={styles.badgeRow}>
-            <View style={[styles.badge, { backgroundColor: `${campaign.accentColor}25`, borderColor: `${campaign.accentColor}50` }]}>
-              <Text style={[styles.badgeText, { color: campaign.accentColor }]}>{campaign.badge}</Text>
+      <View style={[styles.overlay, isLandscape && { padding: 10 }]}>
+        <View
+          style={[
+            styles.card,
+            isLandscape && {
+              maxWidth: 520,
+              maxHeight: winH - 20,
+              padding: 12,
+            },
+          ]}
+        >
+          <ScrollView
+            style={{ width: '100%' }}
+            contentContainerStyle={{ alignItems: 'center' }}
+            showsVerticalScrollIndicator={false}
+          >
+            {/* Top sponsor badge */}
+            <View style={[styles.badgeRow, isLandscape && { marginBottom: 6 }]}>
+              <View style={[styles.badge, { backgroundColor: `${campaign.accentColor}25`, borderColor: `${campaign.accentColor}50` }]}>
+                <Text style={[styles.badgeText, { color: campaign.accentColor }]}>{campaign.badge}</Text>
+              </View>
+              <Text style={styles.hdText}>1080P CLOUD PARTNER</Text>
             </View>
-            <Text style={styles.hdText}>1080P CLOUD PARTNER</Text>
-          </View>
 
-          {/* Icon */}
-          <View style={[styles.iconCircle, { backgroundColor: `${campaign.accentColor}15` }]}>
-            <Ionicons name={campaign.icon as any} size={32} color={campaign.accentColor} />
-          </View>
+            {/* Icon (hidden in compact landscape so CTA never overflows) */}
+            {!isLandscape && (
+              <View style={[styles.iconCircle, { backgroundColor: `${campaign.accentColor}15` }]}>
+                <Ionicons name={campaign.icon as any} size={32} color={campaign.accentColor} />
+              </View>
+            )}
 
-          {/* Title */}
-          <Text style={styles.title} numberOfLines={1}>
-            {title ? `Streaming: ${title}` : 'High-Speed Cinema Stream'}
-          </Text>
-          <Text style={styles.subtitle}>
-            Your movie is buffering in high quality. Support free streaming by checking out our sponsor!
-          </Text>
-
-          {/* Live Smartlink WebView (higher CPM than banner) */}
-          <View style={styles.smartlinkBox}>
-            <WebView
-              source={{
-                uri:
-                  mode === 'postroll'
-                    ? 'https://asiafilm.org/4/c59f31c3db10b336a8c574304c2e9b41'
-                    : campaign.monetagUrl || AD_CONFIG.DEFAULT_MONETAG_URL,
-              }}
-              style={{ flex: 1, backgroundColor: '#0A0C14' }}
-              javaScriptEnabled={true}
-              domStorageEnabled={true}
-              startInLoadingState={true}
-              onShouldStartLoadWithRequest={(req) => {
-                const u = req?.url || '';
-                return u.startsWith('http://') || u.startsWith('https://');
-              }}
-            />
-          </View>
-
-          {/* Skip / Continue Button */}
-          <View style={styles.btnRow}>
-            <TouchableOpacity
-              style={[styles.skipBtn, canSkip && styles.skipBtnActive]}
-              onPress={handleFinish}
-              activeOpacity={0.8}
-              // TV remote support: auto-focus on remote D-pad
-              hasTVPreferredFocus={true}
-            >
-              <Text style={styles.skipBtnText}>
-                {secondsLeft > 0 ? `Skip in ${secondsLeft}s` : 'Continue to Movie →'}
+            {/* Title */}
+            <Text style={[styles.title, isLandscape && { fontSize: 14, marginBottom: 2 }]} numberOfLines={1}>
+              {title ? `Streaming: ${title}` : 'High-Speed Cinema Stream'}
+            </Text>
+            {!isLandscape && (
+              <Text style={styles.subtitle}>
+                Your movie is buffering in high quality. Support free streaming by checking out our sponsor!
               </Text>
-            </TouchableOpacity>
-          </View>
+            )}
+
+            {/* Live Smartlink WebView (higher CPM than banner) */}
+            <View style={[styles.smartlinkBox, isLandscape && { height: Math.max(96, winH - 170), marginBottom: 10 }]}>
+              <WebView
+                source={{
+                  uri:
+                    mode === 'postroll'
+                      ? 'https://asiafilm.org/4/c59f31c3db10b336a8c574304c2e9b41'
+                      : campaign.monetagUrl || AD_CONFIG.DEFAULT_MONETAG_URL,
+                }}
+                style={{ flex: 1, backgroundColor: '#0A0C14' }}
+                javaScriptEnabled={true}
+                domStorageEnabled={true}
+                startInLoadingState={true}
+                onShouldStartLoadWithRequest={(req) => {
+                  const u = req?.url || '';
+                  return u.startsWith('http://') || u.startsWith('https://');
+                }}
+              />
+            </View>
+
+            {/* Skip / Continue Button */}
+            <View style={styles.btnRow}>
+              <TouchableOpacity
+                style={[styles.skipBtn, canSkip && styles.skipBtnActive, isLandscape && { paddingVertical: 9 }]}
+                onPress={handleFinish}
+                activeOpacity={0.8}
+                // TV remote support: auto-focus on remote D-pad
+                hasTVPreferredFocus={true}
+              >
+                <Text style={styles.skipBtnText}>
+                  {secondsLeft > 0 ? `Skip in ${secondsLeft}s` : 'Continue to Movie →'}
+                </Text>
+              </TouchableOpacity>
+            </View>
+          </ScrollView>
         </View>
       </View>
     </Modal>

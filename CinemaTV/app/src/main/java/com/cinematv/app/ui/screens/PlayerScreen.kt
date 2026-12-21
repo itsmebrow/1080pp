@@ -637,30 +637,13 @@ fun PlayerScreen(
         }
     }
 
-    var appliedUpscaleState by remember { mutableStateOf<Boolean?>(null) }
+    // Hardware-safe TV Upscale toggle (never attach Media3 GlEffect / setVideoEffects mid-stream,
+    // which stalls hardware MediaCodec decoders on Android TV boxes)
     LaunchedEffect(tvUpscaleEnhanced) {
-        if (appliedUpscaleState == tvUpscaleEnhanced) return@LaunchedEffect
-        val isInitial = (appliedUpscaleState == null)
-        if (!isInitial) {
-            // Debounce rapid clicks so codec/GL pipeline never re-prepares in an infinite loop
-            delay(350L)
-        }
-        appliedUpscaleState = tvUpscaleEnhanced
-        runCatching {
-            val wasActive = !isInitial && exoPlayer.playbackState != Player.STATE_IDLE
-            val resumePos = if (wasActive) exoPlayer.currentPosition.coerceAtLeast(0L) else 0L
-            val wasPlaying = if (wasActive) exoPlayer.playWhenReady else false
-            if (wasActive) {
-                exoPlayer.stop()
-            }
-            exoPlayer.setVideoEffects(
-                if (tvUpscaleEnhanced) TvUpscaleEffects.createEffects() else emptyList(),
-            )
-            if (wasActive) {
-                exoPlayer.prepare()
-                if (resumePos > 0L) exoPlayer.seekTo(resumePos)
-                exoPlayer.playWhenReady = wasPlaying
-            }
+        exoPlayer.videoScalingMode = if (resizeMode == AspectRatioFrameLayout.RESIZE_MODE_ZOOM) {
+            C.VIDEO_SCALING_MODE_SCALE_TO_FIT_WITH_CROPPING
+        } else {
+            C.VIDEO_SCALING_MODE_SCALE_TO_FIT
         }
     }
 

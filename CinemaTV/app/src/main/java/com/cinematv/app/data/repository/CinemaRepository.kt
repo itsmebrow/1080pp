@@ -284,7 +284,8 @@ class CinemaRepository(
         if (subjectId.startsWith("sport_")) {
             val cleanId = subjectId.removePrefix("sport_")
             val spResp = runCatching { api.resolveSportsStreams(cleanId) }.getOrNull()
-            val streams = spResp?.streams.orEmpty().mapNotNull { s ->
+            val sortedRaw = spResp?.streams.orEmpty().sortedByDescending { it.healthy }
+            val streams = sortedRaw.mapNotNull { s ->
                 val rawUrl = s.url.takeIf { it.isNotBlank() } ?: return@mapNotNull null
                 val fullUrl = if (rawUrl.startsWith("http")) rawUrl else "${CinemaApiService.BASE_URL.trimEnd('/')}$rawUrl"
                 StreamOption(

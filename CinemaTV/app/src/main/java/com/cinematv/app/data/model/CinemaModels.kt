@@ -308,7 +308,8 @@ data class SportResolvedStreamDto(
     val url: String = "",
     val format: String = "HLS",
     val quality: String = "HD Live",
-    @SerializedName("quality_value") val qualityValue: Int = 1080
+    @SerializedName("quality_value") val qualityValue: Int = 1080,
+    val healthy: Boolean = true
 )
 
 data class SportResolveResponseDto(

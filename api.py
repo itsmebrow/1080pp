@@ -4828,6 +4828,8 @@ async def resolve_live_sports_streams(channel_id: str, response: Response):
                         continue
                     if resp.status_code == 200:
                         body = resp.text
+                        if "#EXTM3U" not in body:
+                            return (False, "proxy")
                         segs = [ln.strip() for ln in body.splitlines() if ln.strip() and not ln.startswith("#")]
                         if not ref and not ua and segs and all(sg.startswith("https://") and "stream.nuviosports.xyz" not in sg for sg in segs[:4]):
                             return (True, "direct")
@@ -5050,7 +5052,7 @@ async def proxy_live_sports_hls(request: Request, url: str = Query(...), ref: st
 async def proxy_nuvio_sports_path(request: Request, subpath: str):
     qs = f"?{request.url.query}" if request.url.query else ""
     target = f"{LIVE_SPORTS_URL}/{subpath.lstrip('/')}{qs}"
-    return await _proxy_sports_upstream(request, target)
+    return await _proxy_sports_upstream(request, target, rewrite_external=("manifest" in subpath or ".m3u8" in subpath))
 
 
 @app.get("/api/sports/asset/{subpath:path}")

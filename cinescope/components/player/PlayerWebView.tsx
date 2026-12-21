@@ -36,7 +36,7 @@ export const buildPlayerHTML = (
   refererDomain: string = 'https://movieboxonline.net/',
   isOffline: boolean = false
 ): string => {
-  const isHls = videoSrc.includes('.m3u8');
+  const isHls = videoSrc.includes('.m3u8') || videoSrc.includes('/api/sports/hls') || videoSrc.includes('/api/sports/nuvio');
   const safeSeek = Math.max(0, Math.floor(initialSeekTime || 0));
 
   // HLS.js script tag — only injected for HLS streams.
@@ -105,11 +105,17 @@ export const buildPlayerHTML = (
           }
         }
       });
+      var networkErrCount = 0;
       hlsInstance.on(Hls.Events.ERROR, function(event, data) {
         if (data.fatal) {
           switch (data.type) {
             case Hls.ErrorTypes.NETWORK_ERROR:
-              try { hlsInstance.startLoad(); } catch(e) {}
+              networkErrCount += 1;
+              if (networkErrCount <= 2) {
+                try { hlsInstance.startLoad(); } catch(e) {}
+              } else {
+                post({ type: 'error', error: 'HLS network error: ' + data.details });
+              }
               break;
             case Hls.ErrorTypes.MEDIA_ERROR:
               try { hlsInstance.recoverMediaError(); } catch(e) {}
@@ -704,7 +710,11 @@ export const PlayerWebView: React.FC<PlayerWebViewProps> = ({
         key={streamUrl}
         source={{
           html: playerHTML,
-          baseUrl: isOffline ? undefined : (refererBase.endsWith('/') ? refererBase : `${refererBase}/`),
+          baseUrl: isOffline
+            ? undefined
+            : streamUrl.includes('/api/sports/')
+            ? 'https://movieverse.click/'
+            : (refererBase.endsWith('/') ? refererBase : `${refererBase}/`),
         }}
         originWhitelist={['*']}
         style={styles.webview}
