@@ -37,6 +37,7 @@ export const buildPlayerHTML = (
   isOffline: boolean = false
 ): string => {
   const isHls = videoSrc.includes('.m3u8') || videoSrc.includes('/api/sports/hls') || videoSrc.includes('/api/sports/nuvio');
+  const isLiveSports = videoSrc.includes('/api/sports/');
   const safeSeek = Math.max(0, Math.floor(initialSeekTime || 0));
 
   // HLS.js script tag — only injected for HLS streams.
@@ -50,22 +51,27 @@ export const buildPlayerHTML = (
       hlsInstance = new Hls({
         enableWorker: false,
         lowLatencyMode: false,
-        maxBufferLength: 30,
-        maxMaxBufferLength: 90,
+        maxBufferLength: ${isLiveSports ? 18 : 30},
+        maxMaxBufferLength: ${isLiveSports ? 45 : 90},
         maxBufferSize: 40 * 1000 * 1000,
-        backBufferLength: 20,
+        backBufferLength: ${isLiveSports ? 10 : 20},
         maxBufferHole: 0.5,
-        manifestLoadingMaxRetry: 6,
-        levelLoadingMaxRetry: 6,
-        fragLoadingMaxRetry: 6,
+        liveSyncDurationCount: 3,
+        liveMaxLatencyDurationCount: 10,
+        manifestLoadingTimeOut: ${isLiveSports ? 8000 : 15000},
+        levelLoadingTimeOut: ${isLiveSports ? 8000 : 15000},
+        fragLoadingTimeOut: ${isLiveSports ? 10000 : 20000},
+        manifestLoadingMaxRetry: ${isLiveSports ? 2 : 6},
+        levelLoadingMaxRetry: ${isLiveSports ? 2 : 6},
+        fragLoadingMaxRetry: ${isLiveSports ? 2 : 6},
         manifestLoadingRetryDelay: 500,
         levelLoadingRetryDelay: 500,
         fragLoadingRetryDelay: 500,
         startLevel: -1,
-        abrEwmaDefaultEstimate: 5000000,
+        abrEwmaDefaultEstimate: ${isLiveSports ? 1200000 : 5000000},
         nudgeOffset: 0.3,
-        nudgeMaxRetry: 8,
-        highBufferWatchdogPeriod: 3,
+        nudgeMaxRetry: ${isLiveSports ? 4 : 8},
+        highBufferWatchdogPeriod: 2,
         progressive: true,
         testBandwidth: true,
       });

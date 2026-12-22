@@ -4878,7 +4878,7 @@ async def resolve_live_sports_streams(channel_id: str, response: Response):
                                     return (False, "proxy")
                                 got_chunk = False
                                 async for chunk in seg_r.aiter_bytes(chunk_size=512):
-                                    if chunk:
+                                    if chunk and not chunk[:32].lstrip().lower().startswith((b"<html", b"<!doctype", b"{")):
                                         got_chunk = True
                                         break
                                 if not got_chunk:
