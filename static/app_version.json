@@ -1,9 +1,9 @@
 {
-  "version": "1.6.1",
-  "version_code": 56,
+  "version": "1.6.9",
+  "version_code": 64,
   "download_url": "https://movieverse.click/download/app",
   "cdn_download_url": "https://movieverse.click/download/app",
-  "fallback_url": "https://github.com/nibbleplus1-a11y/MovieBox/releases/download/v1.6.1/MovieVerse.apk",
-  "changelog": "🔥 Big Upgrade! What's New in v1.6.1:\n• ⚽ Live Sports Hub — Watch live matches in a sleek new match-card player with fast server switching\n• 🎭 New Drama Worlds — Dedicated Pakistani Dramas, Indian Dramas & K-Dramas sections\n• ⚡ Smoother & Faster — Instant playback, cleaner UI & seamless 1-tap in-app updates\n• 📩 Request Movies & Shows — Ask for any title or report broken links right inside the app!",
+  "fallback_url": "https://github.com/nibbleplus1-a11y/MovieBox/releases/download/v1.6.9/MovieVerse.apk",
+  "changelog": "🚀 Must-Have Update! What's New in v1.6.9:\n• ⚽ Smoother Live Sports — Faster match loading, automatic backup switching & no more black screens or frozen streams\n• 💬 Auto English Subtitles — Crisp subtitles now appear automatically on your favorite shows & movies\n• 🔔 New Release Alerts — Get notified the moment hot 2026 blockbusters & new episodes drop\n• ✨ Polished Sports Hub & Player — Cleaner UI, YouTube-style loading animation & custom MovieVerse launch screen!",
   "force_update": true
 }
