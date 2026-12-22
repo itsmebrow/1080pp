@@ -51,26 +51,26 @@ export const buildPlayerHTML = (
       hlsInstance = new Hls({
         enableWorker: false,
         lowLatencyMode: false,
-        maxBufferLength: ${isLiveSports ? 18 : 30},
-        maxMaxBufferLength: ${isLiveSports ? 45 : 90},
+        maxBufferLength: 30,
+        maxMaxBufferLength: ${isLiveSports ? 75 : 90},
         maxBufferSize: 40 * 1000 * 1000,
-        backBufferLength: ${isLiveSports ? 10 : 20},
+        backBufferLength: ${isLiveSports ? 15 : 20},
         maxBufferHole: 0.5,
         liveSyncDurationCount: 3,
-        liveMaxLatencyDurationCount: 10,
-        manifestLoadingTimeOut: ${isLiveSports ? 8000 : 15000},
-        levelLoadingTimeOut: ${isLiveSports ? 8000 : 15000},
-        fragLoadingTimeOut: ${isLiveSports ? 10000 : 20000},
-        manifestLoadingMaxRetry: ${isLiveSports ? 2 : 6},
-        levelLoadingMaxRetry: ${isLiveSports ? 2 : 6},
-        fragLoadingMaxRetry: ${isLiveSports ? 2 : 6},
+        liveMaxLatencyDurationCount: 12,
+        manifestLoadingTimeOut: ${isLiveSports ? 10000 : 15000},
+        levelLoadingTimeOut: ${isLiveSports ? 10000 : 15000},
+        fragLoadingTimeOut: ${isLiveSports ? 18000 : 20000},
+        manifestLoadingMaxRetry: ${isLiveSports ? 3 : 6},
+        levelLoadingMaxRetry: ${isLiveSports ? 3 : 6},
+        fragLoadingMaxRetry: ${isLiveSports ? 3 : 6},
         manifestLoadingRetryDelay: 500,
         levelLoadingRetryDelay: 500,
         fragLoadingRetryDelay: 500,
         startLevel: -1,
-        abrEwmaDefaultEstimate: ${isLiveSports ? 1200000 : 5000000},
+        abrEwmaDefaultEstimate: ${isLiveSports ? 1000000 : 5000000},
         nudgeOffset: 0.3,
-        nudgeMaxRetry: ${isLiveSports ? 4 : 8},
+        nudgeMaxRetry: ${isLiveSports ? 6 : 8},
         highBufferWatchdogPeriod: 2,
         progressive: true,
         testBandwidth: true,
@@ -516,13 +516,17 @@ export const buildPlayerHTML = (
       }, 3000);
     }
 
-    // Active buffering stall watchdog: if stuck buffering for >9s, notify app to step down quality
+    // Active buffering stall watchdog: recover live HLS at 9s, only switch server if stuck >=18s
     var bufferStallSecs = 0;
     var hasEmittedStall = false;
+    var stallLimit = ${isLiveSports ? 18 : 9};
     setInterval(function() {
       if (!v.paused && !v.ended && v.readyState > 0 && v.readyState < 3) {
         bufferStallSecs += 3;
-        if (bufferStallSecs >= 9 && !hasEmittedStall) {
+        if (bufferStallSecs === 9 && ${isLiveSports} && typeof hlsInstance !== 'undefined' && hlsInstance) {
+          try { hlsInstance.startLoad(); } catch(e) {}
+        }
+        if (bufferStallSecs >= stallLimit && !hasEmittedStall) {
           hasEmittedStall = true;
           post({ type: 'buffer_stall' });
         }

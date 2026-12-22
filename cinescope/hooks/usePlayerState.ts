@@ -809,7 +809,7 @@ export function usePlayerState() {
             break;
           }
           case 'buffer_stall': {
-            // Auto step-down quality or switch live sports server if buffering >9s
+            // Auto step-down quality or switch live sports server if buffering stalls
             const cur = activeStreamRef.current;
             if (cur) {
               const curQ = cur.quality_value || 1080;
@@ -819,7 +819,10 @@ export function usePlayerState() {
                     s => (s.quality_value || 0) > 0 && (s.quality_value || 0) < curQ && !failedStreamUrlsRef.current.has(s.url)
                   );
               if (lower) {
-                failedStreamUrlsRef.current.add(cur.url);
+                // Only blacklist cur on permanent error, or if other live servers exist
+                if (!currentId.startsWith('sport_')) {
+                  failedStreamUrlsRef.current.add(cur.url);
+                }
                 const ref = sanitizeReferer(lower.headers?.Referer);
                 const useProxy = streamUrlRef.current.includes('/api/proxy/stream');
                 const nextUrl = useProxy ? api.proxyUrl(lower.url, ref) : lower.url;
