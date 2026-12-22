@@ -4344,21 +4344,22 @@ async def _proxy_sports_upstream(request: Request, target_url: str, extra_header
         fwd_headers["User-Agent"] = request.headers["user-agent"]
 
     client = get_stream_proxy_client()
+    sports_timeout = httpx.Timeout(connect=6.0, read=12.0, write=10.0, pool=10.0)
     upstream = None
     last_exc = None
     for attempt in range(3):
         try:
-            req = client.build_request("GET", target_url, headers=fwd_headers)
+            req = client.build_request("GET", target_url, headers=fwd_headers, timeout=sports_timeout)
             upstream = await client.send(req, stream=True)
-            if upstream.status_code == 503 and "nuviosports.xyz" in target_url and attempt < 2:
+            if upstream.status_code in (502, 503, 504) and attempt < 2:
                 await upstream.aclose()
-                await asyncio.sleep(1.5)
+                await asyncio.sleep(0.8 if "nuviosports.xyz" not in target_url else 1.2)
                 continue
             break
         except Exception as exc:
             last_exc = exc
-            if attempt < 2 and "nuviosports.xyz" in target_url:
-                await asyncio.sleep(1.0)
+            if attempt < 2:
+                await asyncio.sleep(0.6)
                 continue
             raise HTTPException(status_code=502, detail=f"Live sports stream unavailable: {exc}")
     if upstream is None:
