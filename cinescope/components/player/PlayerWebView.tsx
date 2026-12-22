@@ -277,62 +277,68 @@ export const buildPlayerHTML = (
       }
     }
 
+    window._subBlobUrl = null;
     window.setSubtitleTrack = function(url, label) {
       try {
         var old = v.querySelectorAll('track');
         old.forEach(function(t) { t.remove(); });
-        if (!url) {
-          if (v.textTracks && v.textTracks.length > 0) {
-            for (var i = 0; i < v.textTracks.length; i++) {
-              v.textTracks[i].mode = 'disabled';
-            }
-          }
-          return;
+        if (window._subBlobUrl) {
+          try { URL.revokeObjectURL(window._subBlobUrl); } catch(e) {}
+          window._subBlobUrl = null;
         }
-        var track = document.createElement('track');
-        track.kind = 'subtitles';
-        track.label = label || 'Subtitle';
-        track.srclang = 'en';
-        track.src = url;
-        track.default = true;
-        v.appendChild(track);
-
-        function adjustCues() {
-          try {
-            var t = track.track || (v.textTracks && v.textTracks[0]);
-            if (t && t.cues) {
-              for (var i = 0; i < t.cues.length; i++) {
-                var c = t.cues[i];
-                c.snapToLines = false;
-                c.line = 88;
-                c.position = 50;
-                c.align = 'center';
-              }
-            }
-          } catch(e) {}
-        }
-
-        track.addEventListener('load', function() {
-          if (v.textTracks && v.textTracks.length > 0) {
-            v.textTracks[0].mode = 'showing';
-            adjustCues();
+        if (v.textTracks && v.textTracks.length > 0) {
+          for (var i = 0; i < v.textTracks.length; i++) {
+            v.textTracks[i].mode = 'disabled';
           }
-        });
+        }
+        if (!url) return;
 
-        if (track.track) {
-          track.track.mode = 'showing';
-          track.track.oncuechange = function() {
+        function attachTrackSrc(srcUrl) {
+          var track = document.createElement('track');
+          track.kind = 'subtitles';
+          track.label = label || 'Subtitle';
+          track.srclang = 'en';
+          track.src = srcUrl;
+          track.default = true;
+          v.appendChild(track);
+
+          function adjustCues() {
             try {
-              if (this.activeCues) {
-                for (var i = 0; i < this.activeCues.length; i++) {
-                  this.activeCues[i].snapToLines = false;
-                  this.activeCues[i].line = 88;
-                  this.activeCues[i].position = 50;
-                  this.activeCues[i].align = 'center';
+              var t = track.track;
+              if (!t) return;
+              t.mode = 'showing';
+              if (t.cues) {
+                for (var i = 0; i < t.cues.length; i++) {
+                  var c = t.cues[i];
+                  c.snapToLines = false;
+                  c.line = 88;
+                  c.position = 50;
+                  c.align = 'center';
                 }
               }
             } catch(e) {}
-          };
+          }
+
+          track.addEventListener('load', adjustCues);
+          if (track.track) {
+            track.track.mode = 'showing';
+            track.track.oncuechange = adjustCues;
+          }
+        }
+
+        if (url.startsWith('http://') || url.startsWith('https://')) {
+          fetch(url)
+            .then(function(r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.text(); })
+            .then(function(vtt) {
+              var blob = new Blob([vtt], { type: 'text/vtt' });
+              window._subBlobUrl = URL.createObjectURL(blob);
+              attachTrackSrc(window._subBlobUrl);
+            })
+            .catch(function() {
+              attachTrackSrc(url);
+            });
+        } else {
+          attachTrackSrc(url);
         }
       } catch (e) {
         console.error('Subtitle error:', e);
@@ -631,7 +637,7 @@ export const PlayerWebView: React.FC<PlayerWebViewProps> = ({
       refererBase,
       isOffline
     );
-  // eslint-disable-next-line react-hooks/exhaustive-deps
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [streamUrl, refererBase, isOffline]);
 
   // ── Inject subtitle changes without reloading the WebView ─────────────────
@@ -762,8 +768,8 @@ export const PlayerWebView: React.FC<PlayerWebViewProps> = ({
           baseUrl: isOffline
             ? undefined
             : streamUrl.includes('/api/sports/')
-            ? 'https://movieverse.click/'
-            : (refererBase.endsWith('/') ? refererBase : `${refererBase}/`),
+              ? 'https://movieverse.click/'
+              : (refererBase.endsWith('/') ? refererBase : `${refererBase}/`),
         }}
         originWhitelist={['*']}
         style={styles.webview}
@@ -783,6 +789,15 @@ export const PlayerWebView: React.FC<PlayerWebViewProps> = ({
         cacheEnabled={!isOffline}
         setSupportMultipleWindows={false}
         thirdPartyCookiesEnabled={!isOffline}
+        onLoadEnd={() => {
+          if (activeSubtitleUrl && webViewRef.current) {
+            const safeUrl = activeSubtitleUrl.replace(/'/g, "\\'");
+            const safeLang = (activeSubtitleLang || 'Subtitles').replace(/'/g, "\\'");
+            webViewRef.current.injectJavaScript(
+              `if(window.setSubtitleTrack) window.setSubtitleTrack('${safeUrl}', '${safeLang}'); true;`
+            );
+          }
+        }}
         onMessage={onMessage}
       />
       {isBuffering && (
