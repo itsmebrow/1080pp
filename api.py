@@ -2737,6 +2737,7 @@ class MovieBoxEngine:
                         "rating": s.get("imdbRatingValue") or "N/A",
                         "genre": s.get("genre"),
                         "year": s.get("releaseDate", "")[:4] if s.get("releaseDate") else "2026",
+                        "release_date": s.get("releaseDate") or "",
                         "type": classify_content_type(stype, raw_title)
                     }
                     sid = item["subject_id"]
@@ -2959,7 +2960,23 @@ class MovieBoxEngine:
 
         top_rated_sorted = sorted([x for x in all_collected if _parse_rating(x.get("rating")) >= 6.5], key=lambda x: _parse_rating(x.get("rating")), reverse=True)
         feed["top_rated"] = top_rated_sorted[:30]
-        feed["new_releases"] = [x for x in all_collected if str(x.get("year", "")) in ("2026", "2025")][:30]
+        # Backfill newest 2026 blockbuster releases (e.g. Avengers: Doomsday) into new_releases & trending
+        try:
+            hot_new = self.search("2026", page=1, per_page=15)
+            av_new = self.search("Avengers: Doomsday", page=1, per_page=3)
+            for hx in (av_new + hot_new):
+                h_sid = str(hx.get("subject_id") or "")
+                if not h_sid or is_adult_content(hx):
+                    continue
+                if not any(x["subject_id"] == h_sid for x in all_collected):
+                    all_collected.insert(0, hx)
+                if "avengers: doomsday" in str(hx.get("title") or "").lower() and not any(x["subject_id"] == h_sid for x in feed["trending"]):
+                    feed["trending"].insert(0, hx)
+        except Exception:
+            pass
+        new_rel = [x for x in all_collected if str(x.get("year", "")) in ("2026", "2025")]
+        new_rel.sort(key=lambda x: str(x.get("release_date") or x.get("year") or ""), reverse=True)
+        feed["new_releases"] = new_rel[:30]
         # Genre shelves: deduplicate across genre sections so each title appears in only one genre shelf
         seen_genre = set()
         action_items, scifi_items, comedy_items, horror_items = [], [], [], []
@@ -6300,6 +6317,34 @@ def _detect_region_profile(request: Request, country_override: Optional[str] = N
         "label": "Global",
         "hero_cats": ["trending", "new_releases", "hollywood", "bollywood", "kdrama"],
     }
+
+
+@app.get("/api/notifications/latest")
+def get_latest_release_notifications(response: Response):
+    """Returns newest movies & series for in-app / local push notifications."""
+    response.headers["Cache-Control"] = "public, max-age=300"
+    feed = engine.get_curated_feed()
+    pool = (feed.get("new_releases") or [])[:6] + (feed.get("trending") or [])[:6]
+    seen = set()
+    items = []
+    for it in pool:
+        sid = str(it.get("subject_id") or "")
+        title = str(it.get("title") or "").strip()
+        if not sid or not title or sid in seen:
+            continue
+        seen.add(sid)
+        mtype = it.get("type") or "Movie"
+        items.append({
+            "id": sid,
+            "title": title,
+            "type": mtype,
+            "cover": it.get("cover") or "",
+            "year": it.get("year") or "2026",
+            "message": f"Now streaming in HD: {title} ({mtype})",
+        })
+        if len(items) >= 6:
+            break
+    return {"items": items}
 
 
 @app.get("/api/feed")

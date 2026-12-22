@@ -15,10 +15,20 @@ import android.view.KeyEvent
 import androidx.activity.compose.BackHandler
 import androidx.annotation.OptIn
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.focusable
@@ -658,27 +668,12 @@ fun PlayerScreen(
         }
     }
 
-    var appliedUpscaleState by remember { mutableStateOf<Boolean?>(null) }
+    // Keep hardware zero-copy Surface decoding active so toggling Upscale never stalls MediaCodec
     LaunchedEffect(tvUpscaleEnhanced) {
-        if (appliedUpscaleState == tvUpscaleEnhanced) return@LaunchedEffect
-        val isInitial = (appliedUpscaleState == null)
-        if (!isInitial) {
-            delay(350L)
-        }
-        appliedUpscaleState = tvUpscaleEnhanced
-        runCatching {
-            val wasActive = !isInitial && exoPlayer.playbackState != Player.STATE_IDLE
-            val curItem = if (wasActive) exoPlayer.currentMediaItem else null
-            val resumePos = if (wasActive) exoPlayer.currentPosition.coerceAtLeast(0L) else 0L
-            val wasPlaying = if (wasActive) exoPlayer.playWhenReady else false
-            exoPlayer.setVideoEffects(
-                if (tvUpscaleEnhanced) TvUpscaleEffects.createEffects() else emptyList(),
-            )
-            if (wasActive && curItem != null) {
-                exoPlayer.setMediaItem(curItem, resumePos)
-                exoPlayer.prepare()
-                exoPlayer.playWhenReady = wasPlaying
-            }
+        exoPlayer.videoScalingMode = if (resizeMode == AspectRatioFrameLayout.RESIZE_MODE_ZOOM) {
+            C.VIDEO_SCALING_MODE_SCALE_TO_FIT_WITH_CROPPING
+        } else {
+            C.VIDEO_SCALING_MODE_SCALE_TO_FIT
         }
     }
 
@@ -865,21 +860,40 @@ fun PlayerScreen(
                 },
             )
         } else if (isBuffering) {
+            val inf = rememberInfiniteTransition(label = "yt_buf")
+            val rot by inf.animateFloat(
+                initialValue = 0f,
+                targetValue = 360f,
+                animationSpec = infiniteRepeatable(
+                    animation = tween(durationMillis = 850, easing = LinearEasing),
+                    repeatMode = RepeatMode.Restart,
+                ),
+                label = "yt_rot",
+            )
             Box(
                 modifier = Modifier
                     .align(Alignment.Center)
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(Color(0xCC07080B))
-                    .border(1.5.dp, CinemaColors.ElectricCyan.copy(alpha = 0.7f), RoundedCornerShape(14.dp))
-                    .padding(horizontal = 24.dp, vertical = 14.dp),
+                    .size(72.dp)
+                    .clip(CircleShape)
+                    .background(Color(0x99000000)),
                 contentAlignment = Alignment.Center,
             ) {
-                Text(
-                    text = "Buffering…",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = CinemaColors.ElectricCyan,
-                    fontWeight = FontWeight.Bold,
-                )
+                Canvas(modifier = Modifier.size(44.dp)) {
+                    drawArc(
+                        color = Color.White.copy(alpha = 0.2f),
+                        startAngle = 0f,
+                        sweepAngle = 360f,
+                        useCenter = false,
+                        style = Stroke(width = 4.dp.toPx(), cap = StrokeCap.Round),
+                    )
+                    drawArc(
+                        color = Color.White,
+                        startAngle = rot,
+                        sweepAngle = 250f,
+                        useCenter = false,
+                        style = Stroke(width = 4.dp.toPx(), cap = StrokeCap.Round),
+                    )
+                }
             }
         }
 

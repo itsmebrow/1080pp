@@ -22,6 +22,7 @@ import DetailScreen from './screens/DetailScreen';
 import PlayerScreen from './screens/PlayerScreen';
 import { UpdateModal } from './components/UpdateModal';
 import { checkForAppUpdate, cleanupUpdateInstallers, UpdateInfo } from './services/updateService';
+import { checkNewReleaseNotifications } from './services/notificationService';
 import { initMobileAdsWithConsent } from './services/admobPolicy';
 import { api } from './services/api';
 import { useDownloads } from './services/downloadService';
@@ -168,12 +169,14 @@ export default function App() {
     };
 
     runUpdateCheck();
+    checkNewReleaseNotifications();
 
     // Also check when app comes back to foreground
     const sub = AppState.addEventListener('change', (nextState) => {
       if (nextState === 'active') {
         cleanupUpdateInstallers();
         runUpdateCheck();
+        checkNewReleaseNotifications();
       }
     });
 

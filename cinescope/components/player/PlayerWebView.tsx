@@ -1,5 +1,5 @@
-import React, { useMemo, useRef, useState } from 'react';
-import { View, Text, TouchableOpacity, ActivityIndicator, StyleSheet } from 'react-native';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { View, Text, TouchableOpacity, ActivityIndicator, StyleSheet, Animated, Easing } from 'react-native';
 import { WebView } from 'react-native-webview';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import type { EdgeInsets } from 'react-native-safe-area-context';
@@ -523,6 +523,33 @@ export const buildPlayerHTML = (
 </html>`;
 };
 
+const YtBufferingSpinner: React.FC = () => {
+  const spin = useRef(new Animated.Value(0)).current;
+  useEffect(() => {
+    const anim = Animated.loop(
+      Animated.timing(spin, {
+        toValue: 1,
+        duration: 850,
+        easing: Easing.linear,
+        useNativeDriver: true,
+      })
+    );
+    anim.start();
+    return () => anim.stop();
+  }, [spin]);
+
+  const rotate = spin.interpolate({
+    inputRange: [0, 1],
+    outputRange: ['0deg', '360deg'],
+  });
+
+  return (
+    <View style={styles.ytSpinnerWrap}>
+      <Animated.View style={[styles.ytSpinnerRing, { transform: [{ rotate }] }]} />
+    </View>
+  );
+};
+
 export const PlayerWebView: React.FC<PlayerWebViewProps> = ({
   streamUrl,
   referer,
@@ -738,7 +765,7 @@ export const PlayerWebView: React.FC<PlayerWebViewProps> = ({
       />
       {isBuffering && (
         <View style={styles.bufferingOverlay} pointerEvents="none">
-          <ActivityIndicator size="large" color="#e50914" />
+          <YtBufferingSpinner />
         </View>
       )}
     </>
@@ -788,10 +815,27 @@ const styles = StyleSheet.create({
     left: 0,
     right: 0,
     bottom: 0,
-    backgroundColor: 'rgba(0,0,0,0.3)',
+    backgroundColor: 'rgba(0,0,0,0.22)',
     alignItems: 'center',
     justifyContent: 'center',
     zIndex: 5,
+  },
+  ytSpinnerWrap: {
+    width: 60,
+    height: 60,
+    borderRadius: 30,
+    backgroundColor: 'rgba(0,0,0,0.55)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  ytSpinnerRing: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    borderWidth: 3.5,
+    borderColor: 'rgba(255,255,255,0.18)',
+    borderTopColor: '#FFFFFF',
+    borderRightColor: '#FFFFFF',
   },
   iframeTopBar: {
     position: 'absolute',

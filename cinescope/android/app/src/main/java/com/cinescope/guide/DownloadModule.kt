@@ -1,10 +1,14 @@
 package com.cinescope.guide
 
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.os.Build
+import androidx.core.app.NotificationCompat
 import com.facebook.react.bridge.*
 import com.facebook.react.modules.core.DeviceEventManagerModule
 
@@ -342,6 +346,49 @@ class DownloadModule(private val reactContext: ReactApplicationContext) :
             }
         } catch (_: Exception) {}
         promise.resolve(count)
+    }
+
+    @ReactMethod
+    fun showNewReleaseNotification(title: String, body: String, notifId: Int, promise: Promise) {
+        try {
+            val nm = reactContext.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            val channelId = "movieverse_releases"
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val ch = NotificationChannel(
+                    channelId,
+                    "New Movies & Series",
+                    NotificationManager.IMPORTANCE_HIGH
+                ).apply {
+                    description = "Alerts when new blockbuster movies and series are added"
+                }
+                nm.createNotificationChannel(ch)
+            }
+            val launchIntent = reactContext.packageManager.getLaunchIntentForPackage(reactContext.packageName)?.apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            }
+            val pi = if (launchIntent != null) {
+                PendingIntent.getActivity(
+                    reactContext,
+                    notifId,
+                    launchIntent,
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                )
+            } else null
+
+            val notif = NotificationCompat.Builder(reactContext, channelId)
+                .setSmallIcon(android.R.drawable.ic_media_play)
+                .setContentTitle(title)
+                .setContentText(body)
+                .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+                .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .setAutoCancel(true)
+                .apply { if (pi != null) setContentIntent(pi) }
+                .build()
+            nm.notify(notifId, notif)
+            promise.resolve(true)
+        } catch (_: Exception) {
+            promise.resolve(false)
+        }
     }
 
     @ReactMethod
