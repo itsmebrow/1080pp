@@ -489,13 +489,25 @@ export const buildPlayerHTML = (
       handleSourceError(v);
     });
 
-    // Startup stall watchdog: if direct CDN hasn't buffered metadata within 10s, fail over to proxy
-    if (!${isOffline} && !'${videoSrc}'.includes('/api/proxy/stream')) {
+    // Startup stall + black-screen watchdog: if video hasn't decoded frames (videoWidth === 0) within 9s, fail over
+    var zeroVideoSecs = 0;
+    if (!${isOffline}) {
       setTimeout(function() {
         if (!hasFallenBackToProxy && v.readyState === 0 && !v.error) {
           handleSourceError(v);
         }
-      }, 10000);
+      }, 9000);
+      setInterval(function() {
+        if (!v.paused && !v.ended && v.readyState >= 1 && v.videoWidth === 0) {
+          zeroVideoSecs += 3;
+          if (zeroVideoSecs >= 9) {
+            zeroVideoSecs = 0;
+            post({ type: 'error', error: 'Black screen detected (no video frames)' });
+          }
+        } else {
+          zeroVideoSecs = 0;
+        }
+      }, 3000);
     }
 
     // Active buffering stall watchdog: if stuck buffering for >9s, notify app to step down quality

@@ -4851,6 +4851,8 @@ async def resolve_live_sports_streams(channel_id: str, response: Response):
                         body = resp.text
                         if "#EXTM3U" not in body:
                             return (False, "proxy")
+                        if re.search(r'CODECS="[^"]*(hvc1|hev1)', body, re.IGNORECASE) and "avc1" not in body.lower():
+                            return (False, "proxy")
                         base_m3u8_u = str(resp.url)
                         segs = [ln.strip() for ln in body.splitlines() if ln.strip() and not ln.startswith("#")]
                         # Follow 1-hop nested master playlist (e.g. index.m3u8 -> tracks-v1a1/mono.m3u8)
