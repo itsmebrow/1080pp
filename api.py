@@ -683,13 +683,9 @@ BOOTSTRAP_HOST = "https://api3.aoneroom.com"
 BOOTSTRAP_URL = f"{BOOTSTRAP_HOST}/wefeed-mobile-bff/tab/ranking-list?tabId=0&categoryType=4516404531735022304&page=1&perPage=1"
 
 WEB_DOMAINS = [
+    "https://h5.aoneroom.com",
     "https://movie-box.co",
     "https://movieboxonline.net",
-    "https://h5-api.aoneroom.com",
-    "https://123moviesfree.club",
-    "https://sflix.film",
-    "https://netnaija.film",
-    "https://movieboxhd.net",
 ]
 
 def _b64decode(s: str) -> bytes:
@@ -1435,30 +1431,40 @@ class MovieBoxEngine:
     def bootstrap_web_token(self, force: bool = False) -> Optional[str]:
         if self.web_token and not force:
             return self.web_token
-        ts = int(time.time())
-        rev = str(ts)[::-1].encode("utf-8")
-        client_token = f"{ts},{md5_hex(rev)}"
-        headers = {
-            "Accept": "application/json",
-            "User-Agent": WEB_USER_AGENT,
-            "X-Client-Info": '{"timezone":"Asia/Calcutta"}',
-            "X-Request-Lang": "en",
-            "X-Client-Token": client_token,
-        }
-        for host in ["movie-box.co", "movieboxonline.net", "sflix.film"]:
-            try:
-                r = self.session.get(f"https://h5-api.aoneroom.com/wefeed-h5api-bff/home?host={host}", headers=headers, timeout=4)
-                print(f"[bootstrap_web_token] {host} status: {r.status_code}, x-user: {bool(r.headers.get('x-user'))}", flush=True)
-                if r.status_code == 200:
-                    x_user = r.headers.get("x-user")
-                    if x_user:
-                        self.web_token = json.loads(x_user).get("token")
-                        return self.web_token
-            except Exception as e:
-                print(f"[bootstrap_web_token] {host} error: {e}", flush=True)
-        # Fallback to seeded token if live token retrieval is blocked on datacenter IP
-        self.web_token = DEFAULT_WEB_TOKEN
-        return self.web_token
+        now = time.monotonic()
+        if not hasattr(self, "_web_token_lock"):
+            self._web_token_lock = threading.Lock()
+            self._web_token_fail_ts = 0.0
+        with self._web_token_lock:
+            if self.web_token and not force:
+                return self.web_token
+            if (time.monotonic() - getattr(self, "_web_token_fail_ts", 0.0)) < 60.0:
+                return self.web_token or DEFAULT_WEB_TOKEN
+            ts = int(time.time())
+            rev = str(ts)[::-1].encode("utf-8")
+            client_token = f"{ts},{md5_hex(rev)}"
+            headers = {
+                "Accept": "application/json",
+                "User-Agent": WEB_USER_AGENT,
+                "X-Client-Info": '{"timezone":"Asia/Calcutta"}',
+                "X-Request-Lang": "en",
+                "X-Client-Token": client_token,
+            }
+            for host in ["movie-box.co", "movieboxonline.net", "sflix.film"]:
+                try:
+                    r = self.session.get(f"https://h5-api.aoneroom.com/wefeed-h5api-bff/home?host={host}", headers=headers, timeout=3)
+                    print(f"[bootstrap_web_token] {host} status: {r.status_code}, x-user: {bool(r.headers.get('x-user'))}", flush=True)
+                    if r.status_code == 200:
+                        x_user = r.headers.get("x-user")
+                        if x_user:
+                            self.web_token = json.loads(x_user).get("token")
+                            return self.web_token
+                except Exception as e:
+                    print(f"[bootstrap_web_token] {host} error: {e}", flush=True)
+            # Cooldown 60s so blocked/tokenless hosts aren't hammered by concurrent threads
+            self._web_token_fail_ts = time.monotonic()
+            self.web_token = DEFAULT_WEB_TOKEN
+            return self.web_token
 
     def search_h5(self, query: str, page: int = 1, per_page: int = 20, client_ip: Optional[str] = None) -> List[Dict[str, Any]]:
         token = self.bootstrap_web_token()
@@ -2030,23 +2036,32 @@ class MovieBoxEngine:
             if not sid:
                 return sid, "unavailable"
             try:
-                st = self.get_streams(sid, season=probe_se, episode=probe_ep, detail_path=entry.get("detail_path"))
-                if not st and probe_se == 0 and probe_ep == 0:
-                    st = self.get_streams(sid, season=1, episode=1, detail_path=entry.get("detail_path"))
+                st = self.get_streams(
+                    sid,
+                    season=probe_se,
+                    episode=probe_ep,
+                    detail_path=entry.get("detail_path"),
+                    allow_details_fallback=False,
+                )
                 return sid, ("verified" if (isinstance(st, list) and len(st) > 0) else "unavailable")
             except Exception:
                 return sid, "unavailable"
 
         if verify_streams and sanitized_dubs:
-            with ThreadPoolExecutor(max_workers=min(6, len(sanitized_dubs))) as vpool:
+            vpool = ThreadPoolExecutor(max_workers=min(6, len(sanitized_dubs)))
+            try:
                 vfuts = [vpool.submit(_verify_one_subject, item) for item in sanitized_dubs.values()]
-                for fut in as_completed(vfuts):
+                for fut in as_completed(vfuts, timeout=8.0):
                     try:
                         vsid, vstatus = fut.result()
                         if vsid in sanitized_dubs:
                             sanitized_dubs[vsid]["verification_status"] = vstatus
                     except Exception:
                         pass
+            except Exception:
+                pass
+            finally:
+                vpool.shutdown(wait=False, cancel_futures=True)
 
         # If main_id returned streams, server-side MovieBox streams are accessible on this IP -> strictly exclude 0-stream dubs.
         # If main_id itself returned 0 streams (e.g. datacenter VPS IP geo/406 block), preserve explicit-language MovieBox dubs
@@ -2274,7 +2289,7 @@ class MovieBoxEngine:
         app_cache.set(cache_key, season_list, ttl=1800)
         return season_list
 
-    def get_streams(self, subject_id: str, season: int = 0, episode: int = 0, detail_path: Optional[str] = None, client_ip: Optional[str] = None) -> List[Dict[str, Any]]:
+    def get_streams(self, subject_id: str, season: int = 0, episode: int = 0, detail_path: Optional[str] = None, client_ip: Optional[str] = None, allow_details_fallback: bool = True) -> List[Dict[str, Any]]:
         cache_key = f"streams:{subject_id}:{season}:{episode}"
         cached = app_cache.get(cache_key)
         if cached is not None:
@@ -2329,59 +2344,36 @@ class MovieBoxEngine:
                 return {}
 
         def _fetch_web(d_path: str):
-            d_path = d_path or f"subject-{subject_id}"
+            if not d_path or d_path.startswith("subject-"):
+                return []
             web_streams = []
             try:
-                token = ""
-                try:
-                    token = self.bootstrap_web_token() or DEFAULT_WEB_TOKEN
-                except Exception:
-                    token = DEFAULT_WEB_TOKEN
-
                 cip = client_ip or "154.208.51.69"
 
                 def _fetch_domain(domain: str):
                     play_url = (
-                        f"{domain}/wefeed-h5api-bff/subject/play?"
-                        f"subjectId={subject_id}&se={season}&ep={episode}&detailPath={d_path}&"
-                        f"streamSignType=1&supportCodecs%5Bhevc%5D=1&supportCodecs%5Bh264%5D=1"
+                        f"{domain}/wefeed-h5-bff/web/subject/play?"
+                        f"subjectId={subject_id}&se={season}&ep={episode}&detailPath={d_path}"
                     )
-                    referer = f"{domain}/movies/{d_path}?id={subject_id}&type=/movie/detail&detailSe=&detailEp=&lang=en"
+                    referer = f"{domain}/movies/{d_path}?id={subject_id}"
                     headers = {
                         "User-Agent": WEB_USER_AGENT,
                         "Referer": referer,
                         "Accept": "application/json",
-                        "x-client-info": '{"timezone":"Asia/Calcutta"}',
-                        "x-request-lang": "en",
-                        "x-source": "moviebox",
+                        "X-Client-Info": '{"timezone":"Asia/Calcutta"}',
+                        "X-Request-Lang": "en",
+                        "X-Source": "",
                         "X-Forwarded-For": cip,
                         "X-Real-IP": cip,
                         "Client-IP": cip,
                         "CF-Connecting-IP": cip,
                     }
                     try:
-                        # Attempt 1: Without token (bypasses IP-bound token 406 rejections)
-                        r = self.session.get(play_url, headers=headers, timeout=3.0)
+                        r = self.session.get(play_url, headers=headers, timeout=3.5)
                         if r.status_code == 200:
                             data = r.json().get("data", {})
-                            if (data.get("streams") or data.get("dash")):
+                            if data.get("streams") or data.get("dash") or data.get("hls"):
                                 return domain, data
-                        # Attempt 2: With H5 web token if attempt 1 returned no streams
-                        cur_tok = token
-                        if cur_tok:
-                            headers_auth = dict(headers)
-                            headers_auth["Authorization"] = f"Bearer {cur_tok}"
-                            r2 = self.session.get(play_url, headers=headers_auth, timeout=3.0)
-                            if r2.status_code in (401, 403, 406):
-                                refreshed = self.bootstrap_web_token(force=True)
-                                if refreshed and refreshed != cur_tok:
-                                    headers_auth["Authorization"] = f"Bearer {refreshed}"
-                                    r2 = self.session.get(play_url, headers=headers_auth, timeout=3.0)
-                            if r2.status_code == 200:
-                                j2 = r2.json()
-                                data2 = j2.get("data", {})
-                                if data2.get("streams") or data2.get("dash"):
-                                    return domain, data2
                     except Exception:
                         pass
                     return domain, None
@@ -2424,19 +2416,39 @@ class MovieBoxEngine:
             except Exception:
                 web_results = []
 
-        # If web returned 0 and d_path was not known, attempt rapid detail_path discovery and retry
+        has_native_streams = bool(native_data and (native_data.get("streams") or native_data.get("dash")))
+
+        # If web returned 0 and d_path wasn't known, resolve detailPath rapidly via search_h5 (avoiding heavy get_details recursion)
         if not web_results and not d_path:
             try:
-                details = self.get_details(subject_id)
-                discovered_path = (details.get("detail_path", "") or "") if details else ""
+                discovered_path = ""
+                cached_det = app_cache.get(f"details:{subject_id}")
+                if cached_det:
+                    discovered_path = cached_det.get("detail_path", "") or ""
+                if not discovered_path:
+                    try:
+                        info_resp = self.api_request("GET", f"/wefeed-mobile-bff/subject-api/get?subjectId={subject_id}", timeout_s=3)
+                        s_title = ((info_resp or {}).get("data") or {}).get("title") or ""
+                        clean_q = _clean_base_title(s_title) or s_title
+                        if clean_q:
+                            for hit in (self.search_h5(clean_q) or []):
+                                if str(hit.get("subjectId")) == str(subject_id) and hit.get("detailPath"):
+                                    discovered_path = hit["detailPath"]
+                                    break
+                    except Exception:
+                        pass
+                if not discovered_path and allow_details_fallback and not has_native_streams:
+                    details = self.get_details(subject_id)
+                    discovered_path = (details.get("detail_path", "") or "") if details else ""
                 if discovered_path:
+                    d_path = discovered_path
                     app_cache.set(f"detail_path:{subject_id}", discovered_path, ttl=86400)
                     web_results = _fetch_web(discovered_path)
             except Exception:
                 pass
 
-        # Second retry: if still no web results and this is a dub child, try resolving dub's specific detail_path
-        if not web_results:
+        # Second retry: if still no web/native results and this is a dub child, try resolving dub's specific detail_path
+        if not web_results and not has_native_streams and allow_details_fallback:
             try:
                 parent_sid = app_cache.get(f"dub_parent:{subject_id}")
                 if parent_sid and parent_sid != subject_id:
